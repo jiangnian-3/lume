@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name" translatable="false">Lume Translate</string>
+    <color name="ic_launcher_background">#121212</color>
+    <string name="addon_about">在手机上离线翻译 Lume 文字阅读器中的章节，使用 Firefox 所用的开源模型。在 Lume 中打开某一章后，点按阅读器顶部的翻译按钮即可启用。语言包仅会在你主动请求时从 Mozilla 下载；章节文本始终保留在手机上。</string>
+    <string name="addon_packs">语言包</string>
+    <string name="addon_no_packs">尚未下载任何语言包。</string>
+    <string name="addon_delete_pack">删除</string>
+    <string name="addon_open_lume">打开 Lume</string>
+    <string name="addon_no_lume">尚未安装 Lume</string>
+</resources>

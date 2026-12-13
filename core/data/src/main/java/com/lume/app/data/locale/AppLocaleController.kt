@@ -16,6 +16,7 @@ enum class AppLanguage(
     SYSTEM("system", R.string.lang_system),
     ENGLISH("en", R.string.lang_english),
     RUSSIAN("ru", R.string.lang_russian),
+    CHINESE("zh-CN", R.string.lang_chinese),
     ;
 
     companion object {

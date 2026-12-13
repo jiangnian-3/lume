@@ -5,6 +5,7 @@
     <string name="lang_system">Как в системе</string>
     <string name="lang_english">English</string>
     <string name="lang_russian">Русский</string>
+    <string name="lang_chinese">Китайский (упрощённый)</string>
     <string name="settings_language">Язык</string>
 
     <string name="action_retry">Повторить</string>

@@ -6,6 +6,7 @@
     <string name="lang_system">System default</string>
     <string name="lang_english">English</string>
     <string name="lang_russian">Russian</string>
+    <string name="lang_chinese">Chinese (Simplified)</string>
     <string name="settings_language">Language</string>
 
     <!-- Common actions -->
