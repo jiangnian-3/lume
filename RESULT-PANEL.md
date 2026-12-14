@@ -45,9 +45,9 @@
 
 - 分镜逻辑单测：`./gradlew --no-configuration-cache :feature:comics:testDebugUnitTest`，GitHub Actions 通过。
 - 翻译资源校验：`python3 ../tools/verify_resources.py`，通过（英文与简体中文资源名集合和格式占位符一致）。
-- 分支：`zh-cn`，推送 commit：`cf591fe22febcfcbfe452ce888bed4c77d78cc87`。
-- Actions：[`zh-build` 成功运行 49315308670](https://github.com/jiangnian-3/lume/actions/runs/49315308670)，该运行对应上述 commit；包含 comics 单测及 `:app:assembleMangaRelease`。
+- 分支：`zh-cn`，实现 commit：`f022a4f700703cb4c7ba3e2848edfcfba29911b9`。
+- Actions：[`zh-build` 成功运行 49320221948](https://github.com/jiangnian-3/lume/actions/runs/49320221948)，该运行对应实现 commit；包含 comics 单测及 `:app:assembleMangaRelease`。
 - CI 构建产物下载后，本地用现有 keystore 签名并通过 zipalign / apksigner 校验；无口令写入仓库或报告。
-- APK：`../lume-zh-panel.apk`，**6,765,056 bytes**，SHA-256：`d1b9d588d4e75ec741f5a846c1c03e00b10ea0ff54e6af37508f6e29ab5d1e86`。
+- APK：`../lume-zh-panel.apk`，**6,765,056 bytes**，SHA-256：`d8d7569678472403499ec521a2cfdb4938d11cf882294ab08d0c35ec448f679b`。
 - 包名：`com.lume.app`；版本：`1.29.0-zh`（versionCode 98）。
 - 校验：`zipalign -c -P 16 -v 4` 通过；`apksigner verify --verbose --print-certs` 成功，APK Signature Scheme v2、v3 通过，单一 RSA 4096 签名者。
