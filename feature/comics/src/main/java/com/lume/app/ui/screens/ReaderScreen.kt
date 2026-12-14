@@ -459,10 +459,12 @@ fun ReaderScreen(
                                 pageCount = vm.currentChapterPageCount,
                                 reversed = settings.mode == ReaderMode.Rtl,
                                 onSeek = { pageSeeks.tryEmit(it) },
-                                autoScroll = autoScroll.takeIf { settings.mode == ReaderMode.Webtoon },
+                                autoScroll = autoScroll.takeIf { settings.mode == ReaderMode.Webtoon && !settings.guidedPanels },
                                 onToggleAutoScroll = {
-                                    autoScroll = !autoScroll
-                                    if (autoScroll && settings.immersive) chromeVisible = false
+                                    if (!settings.guidedPanels) {
+                                        autoScroll = !autoScroll
+                                        if (autoScroll && settings.immersive) chromeVisible = false
+                                    }
                                 },
                                 hasPrev = vm.neighbours.previous != null,
                                 hasNext = vm.neighbours.next != null,
@@ -825,8 +827,8 @@ private fun WebtoonReader(
     }
     // Auto-scroll: a steady glide; a drag by hand or the end of the strip stops it.
     val currentStop by rememberUpdatedState(onAutoScrollStop)
-    LaunchedEffect(listState, autoScroll) {
-        if (!autoScroll) return@LaunchedEffect
+    LaunchedEffect(listState, autoScroll, settings.guidedPanels) {
+        if (!autoScroll || settings.guidedPanels) return@LaunchedEffect
         val glide = launch {
             var last = 0L
             while (true) {
