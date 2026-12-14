@@ -667,7 +667,7 @@ private fun WebtoonReader(
         val panels = panelsFor(index).ifEmpty { listOf(PageRect.Full) }
         val actualPanelIndex = panelIndex.coerceIn(panels.indices)
         val panel = panels[actualPanelIndex]
-        guidedCursor = WebtoonPanelCursor(index, item.key(), actualPanelIndex)
+        guidedCursor = WebtoonPanelCursor(item.key(), actualPanelIndex)
         guidedSpot = ReaderAnchor(item.chapter.id, item.indexInChapter, panelProgress(panel))
 
         val initialInfo = listState.layoutInfo
@@ -704,8 +704,9 @@ private fun WebtoonReader(
     }
 
     suspend fun navigateGuided(delta: Int) {
-        val cursor = guidedCursor?.takeIf { vm.strip.getOrNull(it.stripIndex) is ReaderStripItem.Page }
-        val index = cursor?.stripIndex ?: stripIndexOf(vm.strip, vm.anchor)
+        val cursor = guidedCursor
+        val index = cursor?.let { saved -> vm.strip.indexOfFirst { it.key() == saved.key }.takeIf { it >= 0 } }
+            ?: stripIndexOf(vm.strip, vm.anchor)
         val currentPanels = panelsFor(index)
         val currentPage = vm.strip.getOrNull(index) as? ReaderStripItem.Page
         if (currentPage == null || currentPanels.isEmpty()) {
@@ -953,7 +954,7 @@ private fun WebtoonReader(
     }
 }
 
-private data class WebtoonPanelCursor(val stripIndex: Int, val key: String, val panel: Int)
+private data class WebtoonPanelCursor(val key: String, val panel: Int)
 
 /** Inspiration: Mangaka/Kurenai Animated Chapters (gutter-guided camera motion) and Leaf Reader's panel-camera/fallback architecture; this uses Lume's detector and contains no copied third-party implementation. */
 private const val GUIDED_CHROME_TAP_FRACTION = 0.16f
