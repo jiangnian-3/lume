@@ -23,10 +23,10 @@
 
 ## 操作方式
 
-1. 打开阅读器设置，选择“引导式分镜阅读”。仅影响当前 Webtoon 阅读行为；关闭后回到普通连续条漫滚动。
-2. 点按画面进入下一格；上下滑动前进/后退；启用音量翻页键时，音量减/加也前进/后退。
-3. 镜头以约 850 ms 的缓动过渡到当前格。点按屏幕顶部约 16% 区域显示/隐藏控制栏，以便进入设置关闭分镜。
-4. 页面位置沿用现有阅读进度：重开章节后从上次格附近恢复。E-ink 设置下镜头动画关闭。
+1. 在阅读器设置中选用“条漫（Webtoon）”模式，再开启“引导式分镜阅读”。关闭此开关即可退出分镜，回到普通连续滚动。
+2. 点按当前画面前进一格；向上滑动前进、向下滑动后退。启用“音量键翻页”后，音量减前进、音量加后退。
+3. 镜头以约 850 ms 的缓动平移/缩放到当前格。控制栏隐藏时，点按屏幕顶部约 16% 区域可显示控制栏，再进设置关闭分镜。E-ink 模式下关闭镜头动画。
+4. 当前页与格中心沿用阅读器的章节/页锚点保存；重新打开章节时映射回包含该进度的格附近。
 
 ## 兜底策略
 
@@ -43,4 +43,11 @@
 
 ## 验证与交付
 
-待测试、CI 构建、APK 签名与校验完成后在此补记命令和结果。
+- 分镜逻辑单测：`./gradlew --no-configuration-cache :feature:comics:testDebugUnitTest`，GitHub Actions 通过。
+- 翻译资源校验：`python3 ../tools/verify_resources.py`，通过（英文与简体中文资源名集合和格式占位符一致）。
+- 分支：`zh-cn`，推送 commit：`cf591fe22febcfcbfe452ce888bed4c77d78cc87`。
+- Actions：[`zh-build` 成功运行 49315308670](https://github.com/jiangnian-3/lume/actions/runs/49315308670)，该运行对应上述 commit；包含 comics 单测及 `:app:assembleMangaRelease`。
+- CI 构建产物下载后，本地用现有 keystore 签名并通过 zipalign / apksigner 校验；无口令写入仓库或报告。
+- APK：`../lume-zh-panel.apk`，**6,765,056 bytes**，SHA-256：`d1b9d588d4e75ec741f5a846c1c03e00b10ea0ff54e6af37508f6e29ab5d1e86`。
+- 包名：`com.lume.app`；版本：`1.29.0-zh`（versionCode 98）。
+- 校验：`zipalign -c -P 16 -v 4` 通过；`apksigner verify --verbose --print-certs` 成功，APK Signature Scheme v2、v3 通过，单一 RSA 4096 签名者。
