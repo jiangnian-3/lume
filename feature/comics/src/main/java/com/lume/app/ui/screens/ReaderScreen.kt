@@ -955,7 +955,7 @@ private fun WebtoonReader(
 
 private data class WebtoonPanelCursor(val stripIndex: Int, val key: String, val panel: Int)
 
- * Inspiration: Mangaka/Kurenai Animated Chapters (gutter-guided camera motion) and Leaf Reader's panel-camera/fallback architecture; this uses Lume's detector and contains no copied third-party implementation. */
+/** Inspiration: Mangaka/Kurenai Animated Chapters (gutter-guided camera motion) and Leaf Reader's panel-camera/fallback architecture; this uses Lume's detector and contains no copied third-party implementation. */
 private const val GUIDED_CHROME_TAP_FRACTION = 0.16f
 
 private data class WebtoonPosition(
