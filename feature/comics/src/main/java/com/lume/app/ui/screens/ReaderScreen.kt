@@ -41,6 +41,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import android.os.Build
 import com.lume.app.data.library.ReadingLists
@@ -644,6 +645,7 @@ private fun WebtoonReader(
     var guidedSpot by remember(session) { mutableStateOf<ReaderAnchor?>(null) }
     val guidedMode by rememberUpdatedState(settings.guidedPanels)
     val persistedGuidedSpot by rememberUpdatedState(guidedSpot)
+    val guidedZoom = remember { arrayOfNulls<ReaderZoom>(1) }
     val analyzer = LocalAppContainer.current.pageAnalyzer
 
     suspend fun panelsFor(index: Int): List<PageRect> {
@@ -652,7 +654,7 @@ private fun WebtoonReader(
         val info = listState.layoutInfo
         val viewportWidth = info.viewportSize.width.takeIf { it > 0 } ?: containerWidth
         val viewportHeight = info.viewportSize.height.takeIf { it > 0 } ?: containerHeight
-        val itemWidth = (viewportWidth - 2 * sideMarginPx).coerceAtLeast(1f)
+        val itemWidth = (viewportWidth - 2 * sideMarginPx).coerceAtLeast(1).toFloat()
         val measuredHeight = info.visibleItemsInfo.firstOrNull { it.index == index }?.size?.toFloat()
         val aspect = layout?.aspect ?: vm.aspectOf(item.chapter.id, item.indexInChapter)
         val pageHeight = measuredHeight ?: aspect?.takeIf { it > 0f }?.let { itemWidth / it }
@@ -671,7 +673,7 @@ private fun WebtoonReader(
         val initialInfo = listState.layoutInfo
         val viewportWidth = initialInfo.viewportSize.width.takeIf { it > 0 } ?: containerWidth
         val viewportHeight = initialInfo.viewportSize.height.takeIf { it > 0 } ?: containerHeight
-        val itemWidth = (viewportWidth - 2 * sideMarginPx).coerceAtLeast(1f)
+        val itemWidth = (viewportWidth - 2 * sideMarginPx).coerceAtLeast(1).toFloat()
         val aspect = vm.aspectOf(item.chapter.id, item.indexInChapter)
             ?: analyzer.cached(item.page.imageUrl)?.aspect
         val estimatedHeight = initialInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size?.toFloat()
@@ -687,16 +689,17 @@ private fun WebtoonReader(
         val pageHeight = visible?.size?.toFloat() ?: estimatedHeight
         val viewportW = info.viewportSize.width.takeIf { it > 0 } ?: viewportWidth
         val viewportH = info.viewportSize.height.takeIf { it > 0 } ?: containerHeight
-        val pageWidth = (viewportW - 2 * sideMarginPx).coerceAtLeast(1f)
+        val pageWidth = (viewportW - 2 * sideMarginPx).coerceAtLeast(1).toFloat()
+        val camera = guidedZoom[0] ?: return false
         val focal = Offset(
-            sideMarginPx + (panel.left + panel.right) / 2f * pageWidth,
+            sideMarginPx.toFloat() + (panel.left + panel.right) / 2f * pageWidth,
             (visible?.offset?.toFloat() ?: 0f) + panelProgress(panel) * pageHeight,
         )
         val targetScale = min(
             viewportW / (pageWidth * panel.width).coerceAtLeast(1f),
             viewportH / (pageHeight * panel.height).coerceAtLeast(1f),
         ).times(0.94f).coerceIn(1f, 4.5f)
-        zoom.animateCameraTo(targetScale, focal, animate = animate && !vm.settings.eInk)
+        camera.animateCameraTo(targetScale, focal, animate = animate && !vm.settings.eInk)
         return true
     }
 
@@ -876,6 +879,7 @@ private fun WebtoonReader(
             .nestedScroll(chromeHider)
             .nestedScroll(edgeNotifier),
     ) { zoomModifier, isZoomed, zoom ->
+        guidedZoom[0] = zoom
         // Recomposes only when crossing 1x, not on every pinch frame.
         val scrollEnabled by remember { derivedStateOf { !isZoomed() } }
         // Zoomed in and settled: the part of each visible page on screen, decoded again sharply.
@@ -951,7 +955,7 @@ private fun WebtoonReader(
 
 private data class WebtoonPanelCursor(val stripIndex: Int, val key: String, val panel: Int)
 
-/** Inspiration: Mangaka/Kurenai Animated Chapters (gutter-guided camera motion) and Leaf Reader's panel-camera/fallback architecture; this uses Lume's detector and contains no copied third-party implementation. */
+ * Inspiration: Mangaka/Kurenai Animated Chapters (gutter-guided camera motion) and Leaf Reader's panel-camera/fallback architecture; this uses Lume's detector and contains no copied third-party implementation. */
 private const val GUIDED_CHROME_TAP_FRACTION = 0.16f
 
 private data class WebtoonPosition(
