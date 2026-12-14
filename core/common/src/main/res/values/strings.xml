@@ -1312,7 +1312,7 @@
     <string name="reader_webtoon_tap_zones">Tap zones in webtoon mode</string>
     <string name="reader_webtoon_tap_zones_hint">Tap the top third to scroll back and the bottom third to scroll on; the middle shows the controls.</string>
     <string name="reader_guided_panels">Guided panel view</string>
-    <string name="reader_guided_panels_hint">A tap or page turn moves from panel to panel, zoomed in, in reading order, with the rest of the page dimmed. Each page starts whole.</string>
+    <string name="reader_guided_panels_hint">Tap or swipe to move through panels in reading order with a smooth camera move. In webtoon mode, long or undetected bands are divided into overlapping screen-height steps; tap the top edge to show controls. Paged mode still starts each page whole.</string>
     <string name="reader_panel_order">Panel order</string>
     <string name="reader_panel_order_hint">How panels in a row are read in guided panel view. Separate from the page-turn direction.</string>
     <string name="reader_panel_order_rtl">Right to left (manga)</string>

@@ -1,6 +1,7 @@
 package com.lume.app.ui.screens
 
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -13,6 +14,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +48,7 @@ import coil3.size.Dimension
 import coil3.size.Size
 import com.lume.app.domain.pageData
 import com.lume.app.domain.page.PageRect
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
@@ -74,12 +78,30 @@ internal interface ReaderZoom {
     val scale: Float
     val offset: Offset
     val viewport: IntSize
+    suspend fun animateCameraTo(targetScale: Float, focal: Offset, animate: Boolean = true)
 }
 
 private class ReaderZoomState : ReaderZoom {
     override var scale by mutableFloatStateOf(1f)
     override var offset by mutableStateOf(Offset.Zero)
     override var viewport by mutableStateOf(IntSize.Zero)
+
+    override suspend fun animateCameraTo(targetScale: Float, focal: Offset, animate: Boolean) {
+        val fromScale = scale
+        val fromOffset = offset
+        val toScale = targetScale.coerceIn(1f, 5f)
+        val center = Offset(viewport.width / 2f, viewport.height / 2f)
+        val toOffset = if (toScale <= 1.01f) Offset.Zero else (center - focal) * toScale
+        androidx.compose.animation.core.animate(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = tween(if (animate) 850 else 0, easing = Motion.EmphasizedDecelerate),
+        ) { fraction, _ ->
+            scale = fromScale + (toScale - fromScale) * fraction
+            offset = fromOffset + (toOffset - fromOffset) * fraction
+        }
+        if (toScale <= 1.01f) reset()
+    }
 
     fun reset() {
         scale = 1f
@@ -149,17 +171,21 @@ internal fun ReaderZoomFrame(
     /** A single tap at height y of a frame [Int] pixels tall. */
     onSingleTap: (Float, Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** A vertical swipe in guided mode: +1 advances, -1 goes back. */
+    onGuidedSwipe: ((Int) -> Unit)? = null,
     content: @Composable (zoomModifier: Modifier, isZoomed: () -> Boolean, zoom: ReaderZoom) -> Unit,
 ) {
     val state = remember { ReaderZoomState() }
     val scope = rememberCoroutineScope()
     // The tap handler may change (settings); the gesture detector keeps running and calls the latest.
     val tap by androidx.compose.runtime.rememberUpdatedState(onSingleTap)
+    val guidedSwipe by androidx.compose.runtime.rememberUpdatedState(onGuidedSwipe)
 
     LaunchedEffect(resetKey) { state.reset() }
 
     Box(
         modifier = modifier
+            .clipToBounds()
             .onSizeChanged { state.viewport = it }
             // Keys must NOT include scale — restarting mid-pinch makes zoom weak/jerky.
             .pointerInput(zoomEnabled) {
@@ -175,6 +201,24 @@ internal fun ReaderZoomFrame(
             }
             .pointerInput(zoomEnabled) {
                 if (zoomEnabled) detectPinchAndPan(state)
+            }
+            .pointerInput(onGuidedSwipe != null) {
+                if (onGuidedSwipe != null) {
+                    var distance = 0f
+                    detectVerticalDragGestures(
+                        onVerticalDrag = { change, amount ->
+                            distance += amount
+                            change.consume()
+                        },
+                        onDragEnd = {
+                            if (abs(distance) >= GUIDED_SWIPE_THRESHOLD_PX) {
+                                guidedSwipe?.invoke(if (distance < 0f) 1 else -1)
+                            }
+                            distance = 0f
+                        },
+                        onDragCancel = { distance = 0f },
+                    )
+                }
             },
     ) {
         // Scale and offset are read only inside graphicsLayer, so pinching redraws the layer
@@ -182,6 +226,8 @@ internal fun ReaderZoomFrame(
         content(Modifier.zoomLayer(state), { state.isZoomed }, state)
     }
 }
+
+private const val GUIDED_SWIPE_THRESHOLD_PX = 56f
 
 /** Applies the zoom state to the layer; reads it only at draw time, so pinching never recomposes. */
 private fun Modifier.zoomLayer(state: ReaderZoomState): Modifier = graphicsLayer {

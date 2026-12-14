@@ -253,6 +253,12 @@ internal fun ReaderSettingsSheet(
                 checked = settings.webtoonTapZones,
                 onCheckedChange = { onCommit(settings.copy(webtoonTapZones = it)) },
             )
+            SwitchRow(
+                label = stringResource(R.string.reader_guided_panels),
+                hint = stringResource(R.string.reader_guided_panels_hint),
+                checked = settings.guidedPanels,
+                onCheckedChange = { onCommit(settings.copy(guidedPanels = it)) },
+            )
         }
         SwitchRow(
             label = stringResource(R.string.reader_immersive),

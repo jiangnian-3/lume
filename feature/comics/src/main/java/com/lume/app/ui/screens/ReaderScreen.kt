@@ -116,6 +116,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.min
 import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -154,6 +155,7 @@ fun ReaderScreen(
     var autoScroll by rememberSaveable { mutableStateOf(false) }
     // Auto-scroll is a webtoon feature; switching to a paged mode turns it off.
     LaunchedEffect(settings.mode) { if (settings.mode != ReaderMode.Webtoon) autoScroll = false }
+    LaunchedEffect(settings.guidedPanels) { if (settings.guidedPanels) autoScroll = false }
     val context = LocalContext.current
     val pageSaved = stringResource(R.string.reader_page_saved)
     val pageFailed = stringResource(R.string.reader_page_failed)
@@ -620,6 +622,7 @@ private fun WebtoonReader(
     val settings = vm.settings
     val density = LocalDensity.current
     val containerWidth = LocalWindowInfo.current.containerSize.width
+    val containerHeight = LocalWindowInfo.current.containerSize.height
     val sideMarginPx = containerWidth * settings.sidePaddingPercent / 100
     val sideMargin = with(density) { sideMarginPx.toDp() }
     // Keyed to the reader session (and recreated with the mode), never saved on its own: the
@@ -637,6 +640,106 @@ private fun WebtoonReader(
         )
     }
     var restoring by remember { mutableStateOf(true) }
+    var guidedCursor by remember(session) { mutableStateOf<WebtoonPanelCursor?>(null) }
+    var guidedSpot by remember(session) { mutableStateOf<ReaderAnchor?>(null) }
+    val guidedMode by rememberUpdatedState(settings.guidedPanels)
+    val persistedGuidedSpot by rememberUpdatedState(guidedSpot)
+    val analyzer = LocalAppContainer.current.pageAnalyzer
+
+    suspend fun panelsFor(index: Int): List<PageRect> {
+        val item = vm.strip.getOrNull(index) as? ReaderStripItem.Page ?: return emptyList()
+        val layout = analyzer.cached(item.page.imageUrl) ?: runCatching { analyzer.analyze(item.page.imageUrl) }.getOrNull()
+        val info = listState.layoutInfo
+        val viewportWidth = info.viewportSize.width.takeIf { it > 0 } ?: containerWidth
+        val viewportHeight = info.viewportSize.height.takeIf { it > 0 } ?: containerHeight
+        val itemWidth = (viewportWidth - 2 * sideMarginPx).coerceAtLeast(1f)
+        val measuredHeight = info.visibleItemsInfo.firstOrNull { it.index == index }?.size?.toFloat()
+        val aspect = layout?.aspect ?: vm.aspectOf(item.chapter.id, item.indexInChapter)
+        val pageHeight = measuredHeight ?: aspect?.takeIf { it > 0f }?.let { itemWidth / it }
+            ?: viewportHeight.toFloat().coerceAtLeast(1f)
+        return webtoonPanelSequence(layout?.bands.orEmpty(), pageHeight, viewportHeight.toFloat())
+    }
+
+    suspend fun showGuidedPanel(index: Int, panelIndex: Int, animate: Boolean): Boolean {
+        val item = vm.strip.getOrNull(index) as? ReaderStripItem.Page ?: return false
+        val panels = panelsFor(index).ifEmpty { listOf(PageRect.Full) }
+        val actualPanelIndex = panelIndex.coerceIn(panels.indices)
+        val panel = panels[actualPanelIndex]
+        guidedCursor = WebtoonPanelCursor(index, item.key(), actualPanelIndex)
+        guidedSpot = ReaderAnchor(item.chapter.id, item.indexInChapter, panelProgress(panel))
+
+        val initialInfo = listState.layoutInfo
+        val viewportWidth = initialInfo.viewportSize.width.takeIf { it > 0 } ?: containerWidth
+        val viewportHeight = initialInfo.viewportSize.height.takeIf { it > 0 } ?: containerHeight
+        val itemWidth = (viewportWidth - 2 * sideMarginPx).coerceAtLeast(1f)
+        val aspect = vm.aspectOf(item.chapter.id, item.indexInChapter)
+            ?: analyzer.cached(item.page.imageUrl)?.aspect
+        val estimatedHeight = initialInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size?.toFloat()
+            ?: aspect?.takeIf { it > 0f }?.let { itemWidth / it }
+            ?: viewportHeight.toFloat()
+        val scrollOffset = (panelProgress(panel) * estimatedHeight - viewportHeight / 2f).roundToInt().coerceAtLeast(0)
+        if (animate && !vm.settings.eInk) listState.animateScrollToItem(index, scrollOffset)
+        else listState.scrollToItem(index, scrollOffset)
+        withFrameNanos { it }
+
+        val info = listState.layoutInfo
+        val visible = info.visibleItemsInfo.firstOrNull { it.index == index }
+        val pageHeight = visible?.size?.toFloat() ?: estimatedHeight
+        val viewportW = info.viewportSize.width.takeIf { it > 0 } ?: viewportWidth
+        val viewportH = info.viewportSize.height.takeIf { it > 0 } ?: containerHeight
+        val pageWidth = (viewportW - 2 * sideMarginPx).coerceAtLeast(1f)
+        val focal = Offset(
+            sideMarginPx + (panel.left + panel.right) / 2f * pageWidth,
+            (visible?.offset?.toFloat() ?: 0f) + panelProgress(panel) * pageHeight,
+        )
+        val targetScale = min(
+            viewportW / (pageWidth * panel.width).coerceAtLeast(1f),
+            viewportH / (pageHeight * panel.height).coerceAtLeast(1f),
+        ).times(0.94f).coerceIn(1f, 4.5f)
+        zoom.animateCameraTo(targetScale, focal, animate = animate && !vm.settings.eInk)
+        return true
+    }
+
+    suspend fun navigateGuided(delta: Int) {
+        val cursor = guidedCursor?.takeIf { vm.strip.getOrNull(it.stripIndex) is ReaderStripItem.Page }
+        val index = cursor?.stripIndex ?: stripIndexOf(vm.strip, vm.anchor)
+        val currentPanels = panelsFor(index)
+        val currentPage = vm.strip.getOrNull(index) as? ReaderStripItem.Page
+        if (currentPage == null || currentPanels.isEmpty()) {
+            onEdge(delta > 0)
+            return
+        }
+        val currentPanel = cursor?.takeIf { it.key == currentPage.key() }?.panel
+            ?: panelIndexForProgress(currentPanels, vm.anchor.pageOffset)
+        val nextPanel = currentPanel + delta
+        if (nextPanel in currentPanels.indices) {
+            showGuidedPanel(index, nextPanel, animate = true)
+            return
+        }
+        var nextIndex = index + if (delta > 0) 1 else -1
+        while (nextIndex in vm.strip.indices) {
+            if (vm.strip[nextIndex] is ReaderStripItem.Page) {
+                val nextPanels = panelsFor(nextIndex)
+                if (nextPanels.isNotEmpty()) {
+                    showGuidedPanel(nextIndex, if (delta > 0) 0 else nextPanels.lastIndex, animate = true)
+                    return
+                }
+            }
+            nextIndex += if (delta > 0) 1 else -1
+        }
+        onEdge(delta > 0)
+    }
+
+    // Restore the saved vertical spot to its containing frame once image analysis is available.
+    LaunchedEffect(settings.guidedPanels, listState) {
+        if (!settings.guidedPanels) return@LaunchedEffect
+        snapshotFlow { restoring }.first { !it }
+        val index = stripIndexOf(vm.strip, vm.anchor)
+        val panels = panelsFor(index)
+        if (panels.isNotEmpty()) {
+            showGuidedPanel(index, panelIndexForProgress(panels, vm.anchor.pageOffset), animate = true)
+        }
+    }
 
     // Otherwise, phase 2: once the anchor page reports its real height, scroll inside it.
     // Saving stays off until this finishes, or until the user drags (which cancels it).
@@ -669,8 +772,11 @@ private fun WebtoonReader(
             val strip = vm.strip
             val visible = info.visibleItemsInfo.map { VisibleItem(it.index, it.offset, it.size) }
             val anchor = anchorFrom(visible, strip) ?: return@snapshotFlow null
+            val saveAnchor = persistedGuidedSpot?.takeIf { spot ->
+                guidedMode && chapterIdsMatch(spot.chapterId, anchor.chapterId) && spot.pageIndex == anchor.pageIndex
+            } ?: anchor
             WebtoonPosition(
-                anchor,
+                saveAnchor,
                 finishedChapters(visible, info.viewportEndOffset, strip),
                 visible.firstOrNull()?.index ?: 0,
                 visible.lastOrNull()?.index ?: 0,
@@ -685,6 +791,10 @@ private fun WebtoonReader(
     LaunchedEffect(listState) {
         pageTurns.collect { delta ->
             onUserScroll()
+            if (guidedMode) {
+                navigateGuided(delta)
+                return@collect
+            }
             val viewport = listState.layoutInfo.viewportSize.height
             // E-ink panels smear animations: jump instead. So does auto-scroll, whose glide would
             // cancel an animated turn (and the turn the glide) over and over.
@@ -697,7 +807,10 @@ private fun WebtoonReader(
     LaunchedEffect(listState) {
         pageSeeks.collect { page ->
             val index = stripIndexOf(vm.strip, vm.currentChapterId, page)
-            if (index >= 0) listState.scrollToItem(index)
+            if (index >= 0) {
+                if (guidedMode) showGuidedPanel(index, 0, animate = false)
+                else listState.scrollToItem(index)
+            }
         }
     }
     // Auto-scroll: a steady glide; a drag by hand or the end of the strip stops it.
@@ -738,17 +851,26 @@ private fun WebtoonReader(
         onEdge = onEdge,
     )
     ReaderZoomFrame(
-        zoomEnabled = settings.doubleTapZoom,
-        resetKey = vm.session,
+        zoomEnabled = settings.doubleTapZoom && !settings.guidedPanels,
+        resetKey = vm.session to settings.guidedPanels,
         onSingleTap = { y, height ->
-            val third = height / 3f
-            when {
-                !vm.settings.webtoonTapZones -> onSingleTap()
-                y < third -> pageTurns.tryEmit(-1)
-                y > height - third -> pageTurns.tryEmit(1)
-                else -> onSingleTap()
+            if (settings.guidedPanels) {
+                if (y < height * GUIDED_CHROME_TAP_FRACTION) onSingleTap()
+                else pageTurns.tryEmit(1)
+            } else {
+                val third = height / 3f
+                when {
+                    !vm.settings.webtoonTapZones -> onSingleTap()
+                    y < third -> pageTurns.tryEmit(-1)
+                    y > height - third -> pageTurns.tryEmit(1)
+                    else -> onSingleTap()
+                }
             }
         },
+        onGuidedSwipe = if (settings.guidedPanels) { delta ->
+            onUserScroll()
+            pageTurns.tryEmit(delta)
+        } else null,
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(chromeHider)
@@ -804,7 +926,7 @@ private fun WebtoonReader(
                 .then(zoomModifier),
             verticalArrangement = Arrangement.spacedBy(settings.gap.dp),
             contentPadding = PaddingValues(horizontal = sideMargin),
-            userScrollEnabled = scrollEnabled,
+            userScrollEnabled = scrollEnabled && !guidedMode,
         ) {
             itemsIndexed(vm.strip, key = { _, item -> item.key() }) { _, item ->
                 when (item) {
@@ -826,6 +948,11 @@ private fun WebtoonReader(
         }
     }
 }
+
+private data class WebtoonPanelCursor(val stripIndex: Int, val key: String, val panel: Int)
+
+/** Inspiration: Mangaka/Kurenai Animated Chapters (gutter-guided camera motion) and Leaf Reader's panel-camera/fallback architecture; this uses Lume's detector and contains no copied third-party implementation. */
+private const val GUIDED_CHROME_TAP_FRACTION = 0.16f
 
 private data class WebtoonPosition(
     val anchor: ReaderAnchor,

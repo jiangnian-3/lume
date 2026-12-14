@@ -1288,7 +1288,7 @@
     <string name="reader_webtoon_tap_zones">条漫模式点按区域</string>
     <string name="reader_webtoon_tap_zones_hint">点按顶部三分之一向上滚动，点按底部三分之一向下滚动；中间区域显示控制栏。</string>
     <string name="reader_guided_panels">引导式分镜阅读</string>
-    <string name="reader_guided_panels_hint">点按或翻页即可按阅读顺序逐格放大阅读，页面其余部分会变暗。每页开始时显示整页。</string>
+    <string name="reader_guided_panels_hint">点按或滑动即可按阅读顺序进入下一格，并平滑移动镜头。条漫模式会将过长或未检测到分镜的区域按屏高重叠切段；点按屏幕顶部可显示控制栏。翻页模式仍会从整页开始。</string>
     <string name="reader_panel_order">分镜阅读顺序</string>
     <string name="reader_panel_order_hint">设置引导式分镜阅读时一行内各分镜的顺序，与翻页方向无关。</string>
     <string name="reader_panel_order_rtl">从右向左（日本漫画）</string>
