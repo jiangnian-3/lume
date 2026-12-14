@@ -646,11 +646,17 @@ private fun WebtoonReader(
     val guidedMode by rememberUpdatedState(settings.guidedPanels)
     val persistedGuidedSpot by rememberUpdatedState(guidedSpot)
     val guidedZoom = remember { arrayOfNulls<ReaderZoom>(1) }
+    val failedPanelAnalysis = remember { HashSet<String>() }
     val analyzer = LocalAppContainer.current.pageAnalyzer
 
     suspend fun panelsFor(index: Int): List<PageRect> {
         val item = vm.strip.getOrNull(index) as? ReaderStripItem.Page ?: return emptyList()
-        val layout = analyzer.cached(item.page.imageUrl) ?: runCatching { analyzer.analyze(item.page.imageUrl) }.getOrNull()
+        val url = item.page.imageUrl
+        val layout = analyzer.cached(url) ?: if (url in failedPanelAnalysis) null else {
+            withTimeoutOrNull(GUIDED_PANEL_ANALYSIS_TIMEOUT_MS) {
+                runCatching { analyzer.analyze(url) }.getOrNull()
+            }.also { if (it == null) failedPanelAnalysis += url }
+        }
         val info = listState.layoutInfo
         val viewportWidth = info.viewportSize.width.takeIf { it > 0 } ?: containerWidth
         val viewportHeight = info.viewportSize.height.takeIf { it > 0 } ?: containerHeight
@@ -958,6 +964,7 @@ private data class WebtoonPanelCursor(val key: String, val panel: Int)
 
 /** Inspiration: Mangaka/Kurenai Animated Chapters (gutter-guided camera motion) and Leaf Reader's panel-camera/fallback architecture; this uses Lume's detector and contains no copied third-party implementation. */
 private const val GUIDED_CHROME_TAP_FRACTION = 0.16f
+private const val GUIDED_PANEL_ANALYSIS_TIMEOUT_MS = 2_500L
 
 private data class WebtoonPosition(
     val anchor: ReaderAnchor,
