@@ -21,6 +21,8 @@ object ComicsModule : ContentModule {
         SourceEngines.WEEBCENTRAL to { m, d -> WeebCentralEngine(m, d.http) },
         SourceEngines.DEMONIC to { m, d -> DemonicEngine(m, d.http) },
         SourceEngines.HIVETOONS to { m, d -> HiveToonsEngine(m, d.http) },
+        SourceEngines.BAOZI to { m, d -> BaoziEngine(m, d.http) },
+        SourceEngines.GENERIC to { m, d -> GenericSourceEngine(m, d.http) },
         SourceEngines.REMANGA to { m, d -> RemangaEngine(m, d.http) },
         SourceEngines.MANGABUFF to { m, d -> MangaBuffEngine(m, d.http) },
         SourceEngines.INKSTORY to { m, d -> InkStoryEngine(m, d.http) },

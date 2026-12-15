@@ -182,12 +182,15 @@
     <string name="tracker_status_logged_out">%s · 未登录</string>
     <!-- Sources -->
     <string name="sources_title">书源</string>
-    <string name="sources_engines_hint">应用内置平台引擎（MangaDex、LibSocial、Madara 等）。JSON 配置包只能克隆 Madara、LibSocial 或 HiveToons 系列（更换 baseUrl / siteId）。新引擎随应用更新提供，不是 Mihon 那种插件。</string>
-    <string name="sources_import_hint">导入配置包（madara · libsocial · hivetoons）</string>
+    <string name="sources_engines_hint">应用内置平台引擎。JSON 配置包可克隆 Madara / LibSocial / HiveToons 系列，也可用通用 API/HTML 配置定义新源（填写路径和选择器即可，无需 Kotlin 代码）。新平台引擎随应用更新提供，不是 Mihon 插件。</string>
+    <string name="sources_import_hint">导入书源配置包（系列包或通用 JSON）</string>
     <string name="sources_pack_added">已添加配置包“%1$s”（%2$s）</string>
     <string name="sources_importing">正在导入…</string>
     <string name="sources_import_empty">请先输入配置包链接</string>
     <string name="sources_import_by_url">从网址导入配置包</string>
+    <string name="sources_import_by_file">从本地文件导入 JSON 配置包</string>
+    <string name="generic_setting_base_url">基础网址 / 镜像站</string>
+    <string name="baozi_region">地区</string>
     <string name="sources_lang_ru">俄语</string>
     <string name="sources_lang_en">英语</string>
     <string name="sources_lang_multi">多语言</string>
@@ -353,7 +356,7 @@
     <string name="section_in_progress">阅读中</string>
     <string name="engine_kind_site">网站</string>
     <string name="engine_kind_platform">平台</string>
-    <string name="import_reject_engine">JSON 导入仅适用于系列配置包：madara、libsocial、hivetoons。引擎“%s”已内置在应用中，会随应用一起更新。</string>
+    <string name="import_reject_engine">JSON 导入支持 Madara、LibSocial、HiveToons 系列包及通用配置引擎。“%s”引擎已内置在应用中，会随应用一起更新。</string>
     <string name="import_reject_local">无法覆盖内置的本地书源</string>
     <string name="import_reject_bundled">配置包不能使用 ID“%s”：该 ID 属于内置书源，或包含字母、数字、-、_ 以外的字符。</string>
     <!-- Auth / OAuth -->

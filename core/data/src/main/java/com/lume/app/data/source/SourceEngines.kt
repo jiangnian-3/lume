@@ -8,14 +8,15 @@ import com.lume.app.domain.CatalogSource
 import com.lume.app.domain.SourceManifest
 
 /**
- * Catalogue engines are first-party Kotlin adapters.
- * JSON packs only clone *families* (Madara / LibSocial / HiveToons).
- * New engines ship with app updates — no DEX / ExtensionLoader.
+ * Catalogue engines are first-party Kotlin adapters. Family packs configure supported families;
+ * generic packs define API/HTML field mappings as data without executable plugins.
  */
 object SourceEngines {
     const val MADARA = "madara"
     const val LIBSOCIAL = "libsocial"
     const val HIVETOONS = "hivetoons"
+    const val GENERIC = "generic"
+    const val BAOZI = "baozi"
     const val MANGADEX = "mangadex"
     const val MANGAKATANA = "mangakatana"
     const val ASURA = "asura"
@@ -44,6 +45,8 @@ object SourceEngines {
         LIBSOCIAL,
         MADARA,
         HIVETOONS,
+        GENERIC,
+        BAOZI,
         MANGAKATANA,
         ASURA,
         REMANGA,
@@ -55,11 +58,8 @@ object SourceEngines {
         RANOBELIB,
     )
 
-    /**
-     * Importable JSON packs may only target these family engines.
-     * One-site engines (weebcentral, demonic, …) are not pack templates.
-     */
-    val packImportable: Set<String> = setOf(MADARA, LIBSOCIAL, HIVETOONS)
+    /** Family packs and declarative generic JSON recipes are importable; one-site adapters remain app-update only. */
+    val packImportable: Set<String> = setOf(MADARA, LIBSOCIAL, HIVETOONS, GENERIC)
 
     /** Compiled one-site adapters; bundled only if present in assets. */
     val siteOnly: Set<String> = setOf(WEEBCENTRAL, DEMONIC, ROYALROAD, SCRIBBLEHUB, NOVELFULL)
@@ -102,6 +102,8 @@ object SourceEngines {
         MADARA -> "Madara"
         LIBSOCIAL -> "LibSocial (cdnlibs)"
         HIVETOONS -> "HiveToons / Iken"
+        GENERIC -> "Generic JSON"
+        BAOZI -> "包子漫画"
         MANGADEX -> "MangaDex"
         MANGAKATANA -> "MangaKatana"
         ASURA -> "Asura"

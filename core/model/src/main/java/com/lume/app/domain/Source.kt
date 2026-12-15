@@ -42,8 +42,8 @@ data class SourceManifest(
 
 /**
  * CatalogueSource — Mihon-inspired contract, native to Lume.
- * Engines are first-party Kotlin; JSON packs only clone family engines.
- * No DEX / ExtensionLoader plugins.
+ * Platform engines are first-party Kotlin; family packs configure existing engines and generic
+ * packs describe JSON API/HTML selectors as data. No DEX / ExtensionLoader plugins.
  */
 interface CatalogSource {
     val manifest: SourceManifest

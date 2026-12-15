@@ -42,6 +42,13 @@ fun resolvePackUrl(indexUrl: String, packUrl: String): String {
 fun SourceManifest.withSettings(values: Map<String, String>?): SourceManifest {
     if (values.isNullOrEmpty()) return this
     val merged = engineConfig.toMutableMap()
-    values.forEach { (k, v) -> merged[k] = kotlinx.serialization.json.JsonPrimitive(v) }
-    return copy(engineConfig = kotlinx.serialization.json.JsonObject(merged))
+    values.filterKeys { it != "baseUrl" }.forEach { (k, v) -> merged[k] = kotlinx.serialization.json.JsonPrimitive(v) }
+    val editedBase = values["baseUrl"]?.trim()?.takeIf { engine == "generic" || engine == "baozi" }
+    if (editedBase != null) {
+        val uri = runCatching { java.net.URI(editedBase) }.getOrNull()
+        require(uri != null && uri.scheme in setOf("https", "http") && !uri.host.isNullOrBlank()) {
+            "baseUrl: expected an http(s) URL with a host"
+        }
+    }
+    return copy(baseUrl = editedBase ?: baseUrl, engineConfig = kotlinx.serialization.json.JsonObject(merged))
 }

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "baozi",
+  "name": "包子漫画",
+  "version": "1.0.0",
+  "engine": "baozi",
+  "baseUrl": "https://www.webmota.com",
+  "mediaKind": "comics",
+  "language": "zh",
+  "nsfw": false,
+  "engineConfig": {}
+}

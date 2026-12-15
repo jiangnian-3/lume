@@ -95,6 +95,30 @@ class SourcesViewModel(private val app: AppContainer) : ViewModel() {
         }
     }
 
+    fun importFile(uri: android.net.Uri) {
+        if (busy) return
+        viewModelScope.launch {
+            busy = true
+            val result = runCatching {
+                val raw = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    app.app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                        val text = reader.readText()
+                        require(text.length <= 2_000_000) { "Source pack file is larger than 2 MB" }
+                        text
+                    } ?: error("Could not open source pack file")
+                }
+                val pack = app.sources.importJson(raw)
+                app.sources.setActive(pack.id)
+                pack
+            }
+            result.onSuccess { pack ->
+                _messages.send(app.app.getString(R.string.sources_pack_added, pack.name, pack.engine))
+                refreshPackStates()
+            }.onFailure { _messages.send(it.message ?: it.toString()) }
+            busy = false
+        }
+    }
+
     fun checkPacks(url: String = packIndexUrl) {
         if (packsLoading) return
         packIndexUrl = url

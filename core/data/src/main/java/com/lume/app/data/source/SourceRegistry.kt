@@ -180,11 +180,20 @@ class SourceRegistry(
     }
 
     /**
-     * Install a JSON source pack. Only family engines (madara / libsocial / hivetoons)
-     * may be imported — new platform engines require an app update.
+     * Install a JSON source pack. Family packs target madara / libsocial / hivetoons; generic
+     * packs use validated, declarative API/HTML mappings instead of executable plugins.
      */
     suspend fun importJson(raw: String): SourceManifest {
-        val manifest = json.decodeFromString(SourceManifest.serializer(), raw)
+        val root = runCatching { json.parseToJsonElement(raw) }.getOrElse {
+            throw IllegalArgumentException("Invalid JSON: ${it.message ?: "parse error"}")
+        } as? kotlinx.serialization.json.JsonObject ?: throw IllegalArgumentException("$: expected a JSON object")
+        val engineId = (root["engine"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        if (engineId == SourceEngines.GENERIC) GenericPackSpec.validate(raw)
+        val manifest = try {
+            json.decodeFromString(SourceManifest.serializer(), raw)
+        } catch (e: Exception) {
+            throw IllegalArgumentException("Source pack manifest: ${e.message ?: "missing or invalid field"}")
+        }
         if (!SourceEngines.isPackImportable(manifest.engine)) {
             error(SourceEngines.importRejectedMessage(context, manifest.engine))
         }

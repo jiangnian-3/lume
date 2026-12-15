@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "baozi-generic-demo",
+  "name": "包子漫画（通用 HTML 配置）",
+  "version": "1.0.0",
+  "engine": "generic",
+  "baseUrl": "https://www.webmota.com",
+  "mediaKind": "comics",
+  "language": "zh",
+  "nsfw": false,
+  "engineConfig": {
+    "generic": {
+      "mode": "html",
+      "endpoints": {
+        "popular": "/",
+        "latest": "/",
+        "search": "/search?q={query}",
+        "details": "{id}",
+        "chapters": "{id}",
+        "pages": "{id}"
+      },
+      "mapping": {
+        "listItems": "a[href^='/comic/']:not([href*='/chapter/'])",
+        "id": "@href",
+        "title": "@title",
+        "cover": "img@data-src|src",
+        "latestChapter": ".comics-card__chapter@text",
+        "detailTitle": ".comics-detail__title@text",
+        "detailCover": "meta[property='og:image']@content",
+        "description": ".comics-detail__desc@text",
+        "author": ".comics-detail__author@text",
+        "genres": ".comics-detail .tag-list .tag@text",
+        "chapterItems": "a.comics-chapters__item[href]",
+        "chapterId": "@href",
+        "chapterTitle": "@text",
+        "chapterUrl": "@href",
+        "chapterNumber": "@text",
+        "pageItems": ".comic-contain__item",
+        "imageUrl": "@data-src|src"
+      }
+    }
+  }
+}

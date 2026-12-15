@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "guazi-generic",
+  "name": "瓜子漫画（通用 HTML）",
+  "version": "1.0.0",
+  "engine": "generic",
+  "baseUrl": "https://www.guazimanhua.com",
+  "mediaKind": "comics",
+  "language": "zh",
+  "nsfw": false,
+  "engineConfig": {
+    "generic": {
+      "mode": "html",
+      "endpoints": {
+        "popular": "/",
+        "latest": "/",
+        "search": "/category.php?keyword={query}&page={page}",
+        "details": "{id}",
+        "chapters": "{id}",
+        "pages": "{id}"
+      },
+      "mapping": {
+        "listItems": "article.card",
+        "id": "h3 a@href",
+        "title": "h3 a@text",
+        "cover": "img.cover@src",
+        "latestChapter": ".genre@text",
+        "detailTitle": ".mobile-comic-title@text",
+        "detailCover": "img.mobile-comic-cover@src",
+        "description": ".mobile-comic-desc@text",
+        "author": "[data-mobile-comic-author]@text",
+        "genres": ".mobile-comic-tags@text",
+        "chapterItems": "[data-chapter-list] a[href^='/chapter.php']",
+        "chapterId": "@href",
+        "chapterTitle": "@text",
+        "chapterUrl": "@href",
+        "chapterNumber": "@text",
+        "pageItems": "section[data-reader-images] img.reading-image",
+        "imageUrl": "@src"
+      }
+    }
+  }
+}

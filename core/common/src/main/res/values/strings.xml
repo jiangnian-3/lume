@@ -193,12 +193,15 @@
 
     <!-- Sources -->
     <string name="sources_title">Sources</string>
-    <string name="sources_engines_hint">Platform engines are built into the app (MangaDex, LibSocial, Madara, …). A JSON pack only clones a Madara / LibSocial / HiveToons family (different baseUrl / siteId). New engines ship with app updates — not Mihon-style plugins.</string>
-    <string name="sources_import_hint">Import pack (madara · libsocial · hivetoons)</string>
+    <string name="sources_engines_hint">Platform engines are built into the app. JSON packs can clone Madara / LibSocial / HiveToons, or define a generic API/HTML source with paths and selectors; no Kotlin code is needed. New platform engines ship with app updates — not Mihon-style plugins.</string>
+    <string name="sources_import_hint">Import a source pack (family or generic JSON)</string>
     <string name="sources_pack_added">Pack “%1$s” added (%2$s)</string>
     <string name="sources_importing">Importing…</string>
     <string name="sources_import_empty">Enter a pack link first</string>
     <string name="sources_import_by_url">Import pack from URL</string>
+    <string name="sources_import_by_file">Import JSON pack from file</string>
+    <string name="generic_setting_base_url">Base URL / mirror</string>
+    <string name="baozi_region">Region</string>
     <string name="sources_lang_ru">Russian</string>
     <string name="sources_lang_en">English</string>
     <string name="sources_lang_multi">Multi-language</string>
@@ -364,7 +367,7 @@
     <string name="section_in_progress">In progress</string>
     <string name="engine_kind_site">site</string>
     <string name="engine_kind_platform">platform</string>
-    <string name="import_reject_engine">JSON import is only for families: madara, libsocial, hivetoons. Engine “%s” is built into the app and updates with it.</string>
+    <string name="import_reject_engine">JSON import supports Madara, LibSocial, HiveToons family packs and the declarative generic engine. Engine “%s” is built into the app and updates with it.</string>
     <string name="import_reject_local">Cannot import over the built-in Local source</string>
     <string name="import_reject_bundled">A pack can\'t use the id “%s”: it belongs to a built-in source or has characters other than letters, digits, - and _</string>
 

@@ -127,6 +127,9 @@ fun SourcesScreen(nav: NavHostController) {
     val importStatus by vm.importStatus.collectAsState()
     val problems by vm.problems.collectAsState()
     val snack = remember { SnackbarHostState() }
+    val importPackFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(vm::importFile)
+    }
     var settingsForId by rememberSaveable { mutableStateOf<String?>(null) }
     val settingsFor = sources.firstOrNull { it.manifest.id == settingsForId }
     LaunchedEffect(vm) { vm.messages.collect { snack.showSnackbar(it) } }
@@ -180,7 +183,7 @@ fun SourcesScreen(nav: NavHostController) {
                     BookmarkImportCard(status, onDismiss = vm::dismissImportStatus, modifier = animatedItem())
                 }
             }
-            item(key = "import") { ImportSection(vm) }
+            item(key = "import") { ImportSection(vm) { importPackFile.launch(arrayOf("application/json", "text/json", "text/plain", "*/*")) } }
             item(key = "packs") { PackCatalogue(vm) }
             if (grouped.isEmpty()) {
                 item(key = "mode-empty") {
@@ -354,7 +357,7 @@ private fun ImportStageLine(label: String, fraction: Float?) {
 }
 
 @Composable
-private fun ImportSection(vm: SourcesViewModel) {
+private fun ImportSection(vm: SourcesViewModel, onImportFile: () -> Unit) {
     Column {
         Text(
             text = stringResource(R.string.sources_engines_hint),
@@ -396,6 +399,14 @@ private fun ImportSection(vm: SourcesViewModel) {
                 if (vm.busy) stringResource(R.string.sources_importing)
                 else stringResource(R.string.sources_import_by_url),
             )
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onImportFile,
+            enabled = !vm.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.sources_import_by_file), color = AppColors.textPrimary)
         }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = vm::startAddServer, modifier = Modifier.fillMaxWidth()) {

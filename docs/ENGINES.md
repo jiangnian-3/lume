@@ -1,22 +1,22 @@
 # Catalogue engines (Lume)
 
 Lume does **not** load Mihon/Tachiyomi extension APKs or arbitrary DEX at runtime.
-The unit of value is a **first-party platform engine** (Kotlin). JSON files are only
-**packs** that clone a supported family without new code.
+The unit of value is a **first-party platform engine** (Kotlin). JSON family packs clone
+supported adapters; generic packs are declarative API/HTML recipes parsed by the app without
+loading code.
 
 ## Model
 
 | Layer | What it is | How it arrives |
 | --- | --- | --- |
 | **Platform engine** | Kotlin adapter (`MadaraEngine`, `MangaDexEngine`, …) | App update |
-| **Family pack** | JSON with `engine` = `madara` / `libsocial` / `hivetoons` | Bundled assets or URL import |
+| **Family pack** | JSON with `engine` = `madara` / `libsocial` / `hivetoons` | Bundled assets or URL/file import |
+| **Generic pack** | JSON API mappings or HTML URL templates/CSS selectors (`engine: generic`) | Sources page URL/file import; no Kotlin change required |
 | **Site engine** | One-site Kotlin adapter (`weebcentral`, `demonic`) | App update only (not importable) |
 | **Local** | Folders / CBZ | Always built-in |
 
 ```
-JSON pack ──► SourceRegistry ──► known engine id ──► Kotlin class
-                    │
-                    └── unknown / non-family import ──► rejected
+JSON pack ──► SourceRegistry ──► family or generic engine ──► first-party Kotlin adapter
 ```
 
 ## Core platform engines
@@ -28,6 +28,8 @@ JSON pack ──► SourceRegistry ──► known engine id ──► Kotlin cl
 | `ranobelib` | cdnlibs (RanobeLib), chapter text; novel module only | no |
 | `madara` | WordPress Madara theme | yes (`baseUrl`, paths, ajax) |
 | `hivetoons` | Iken API (catalogue, details, chapters) + reader HTML | yes (`baseUrl`, `apiBase`) |
+| `generic` | Declarative JSON API or CSS-selected HTML | yes (user JSON pack) |
+| `baozi` | Baozi HTML listing, details, chapters and images | no (built-in adapter; base URL setting) |
 | `mangakatana` | MangaKatana HTML | no |
 | `asura` | Asura API (`api.asurascans.com`, front `asurascans.com`) | no |
 | `remanga` | ReManga API | no |
@@ -44,6 +46,7 @@ JSON pack ──► SourceRegistry ──► known engine id ──► Kotlin cl
 | ID | Engine | Notes |
 | --- | --- | --- |
 | `mangadex` | `mangadex` | Core |
+| `baozi` | `baozi` | Chinese manga, HTML adapter, address editable in source settings |
 | `mangakatana` | `mangakatana` | Core HTML |
 | `asura` | `asura` | Core API |
 | `mangalib` / `slashlib` / `yaoilib` / `hentailib` | `libsocial` | Family packs (`siteId`) |
@@ -114,11 +117,12 @@ the site's own pages carry (it can break when the site is redeployed).
 
 ## Import rules
 
-`SourceRegistry.importJson` / `importUrl` accept only:
+`SourceRegistry.importJson` / `importUrl` accept:
 
-- `engine`: `madara` | `libsocial` | `hivetoons`
+- Family engines: `madara` | `libsocial` | `hivetoons` (legacy compatible).
+- `generic`: a declarative API/HTML pack validated against `engineConfig.generic`; supported JSONPath subset and CSS selector syntax are documented in [docs/packs/README.md](packs/README.md).
 
-Anything else fails with a clear message: new engines ship with the app.
+Other engines remain app-update-only. Generic packs cannot execute code. Packs can be imported from a URL or a local JSON file, edited for their base URL in source settings, disabled, or removed. Generic source schema errors include the failing field path.
 
 ## ExtensionLoader
 
