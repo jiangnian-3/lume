@@ -101,6 +101,7 @@ aa36c80c7d38178cb3384a04ec0c9a31dea72cf46c7bc94a3a6519eb69ef10218
 - CI 命令：`./gradlew --no-configuration-cache :core:model:test :core:data:testDebugUnitTest :feature:comics:testDebugUnitTest`
 - CI 构建命令：`./gradlew --no-configuration-cache :app:assembleMangaRelease`
 - Actions 第一次验证：run 49659298833 失败于 `realBaoziPageVerticalBandsKeepFourStoryRows` 的行数断言。根因是测试把视觉“4 行”误当成相机“4 个 stop”；实际正确体验是 4 行共 5 格（顶部同行两格分开推进），不能把这两格合并。修订测试改为同时断言四个 row tiers 和 5 个 zoom stops，再继续跑后续 CI。
-- Actions：待后续 push 后记录三组单测/构建通过的 run 链接和 commit。
-- 签名 APK：待 CI artifact 下载、`zipalign`、`apksigner` 验证后写入 `../lume-zh-panelfix.apk`。
-- 手机传输：待签名验收后复制到 `/sdcard/Download/lume-zh-panelfix.apk`，再核对手机端字节数和 SHA-256。
+- Actions 最终验证：[`zh-build` 成功运行 49666169270](https://github.com/jiangnian-3/lume/actions/runs/49666169270)，对应实现 commit `0d184a949cb453108b7bd79c72a439b1a3decb62`；三组单测和 `:app:assembleMangaRelease` 均成功，manga artifact 已上传。
+- 签名 APK：`../lume-zh-panelfix.apk`，**6,785,607 bytes**，SHA-256：`a580cbae9f4bbf826889647a97aeb147eb4e9598fa90b2ac82820d54589c6e20`。
+- APK 验证：`zipalign -c -P 16 -v 4` 通过；`apksigner verify --verbose --print-certs` 通过，APK Signature Scheme v2/v3 均为 true；证书 SHA-256：`5e350e02cdad96de98b0ffff8e941ea0210ad1bfa73a029f5d9282c9df2a79d1`，与既有 release key 一致。
+- 手机传输：已通过 SSH/Cloudflare 隧道复制到 `/sdcard/Download/lume-zh-panelfix.apk`。手机端 `wc -c` = **6,785,607**，`sha256sum` = `a580cbae9f4bbf826889647a97aeb147eb4e9598fa90b2ac82820d54589c6e20`，与本地完全一致。
