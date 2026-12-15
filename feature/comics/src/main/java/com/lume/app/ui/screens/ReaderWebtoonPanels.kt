@@ -101,8 +101,10 @@ internal fun webtoonPanelSequence(
         val panel = ordered.single()
         val wholePage = panel.left <= PANEL_EDGE_TOLERANCE && panel.right >= 1f - PANEL_EDGE_TOLERANCE &&
             panel.top <= PANEL_EDGE_TOLERANCE && panel.bottom >= 1f - PANEL_EDGE_TOLERANCE
-        return if (wholePage && pageHeightPx > viewportHeightPx * 1.08f) {
-            fallbackPanelRects(pageHeightPx, viewportHeightPx)
+        val needsFallback = wholePage || panel.height * pageHeightPx > viewportHeightPx * WEBTOON_PANEL_VIEWPORT_FRACTION
+        return if (needsFallback) {
+            fallbackPanelRects(pageHeightPx, viewportHeightPx, panel.top, panel.bottom)
+                .map { it.copy(left = panel.left, right = panel.right) }
         } else {
             listOf(panel)
         }

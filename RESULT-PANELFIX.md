@@ -75,7 +75,7 @@ aa36c80c7d38178cb3384a04ec0c9a31dea72cf46c7bc94a3a6519eb69ef10218
   - `orderedWebtoonPanels()` 对 reduced-image 检测的轻微 top 偏差做行聚类，再按行内 left 排序。
   - `preferredWebtoonPanels()`：有真实并排行时选页式 panels；没有并排行时保留全宽 bands，避免长条误切成列。
   - 单个非整页检测结果不再无条件退回屏高切片。
-  - 只有空结果或检测到整页且确实超屏时才使用 fallback；fallback 仍是 84% 视口高度、相邻段 12% overlap。
+  - 空 panel 结果、或仅有一个全页/超屏高检测结果时，才使用屏高兜底；fallback 仍是 84% 视口高度、相邻段 12% overlap。单个已检出的局部格高于 84% 屏高时，也会只在该格矩形内重叠切片。
   - `guidedPanelScale()` 按 panel 宽高计算放大和居中所需 scale。
 - `feature/comics/src/main/java/com/lume/app/ui/screens/ReaderScreen.kt`
   - Webtoon 分镜从 `layout.bands` 改为根据页式 panel/长条 band 选择 `preferredWebtoonPanels()`。
@@ -85,7 +85,7 @@ aa36c80c7d38178cb3384a04ec0c9a31dea72cf46c7bc94a3a6519eb69ef10218
 - `core/model/src/test/resources/fixtures/baozi-page-3.png`
   - 真实包子页的缩小测试样本。
 - `feature/comics/src/test/java/com/lume/app/ui/screens/ReaderWebtoonPanelsTest.kt`
-  - 页式左右格优先、长条不退化、单个局部 panel、相机 scale、真实包子页 4 行/5 个顺序 zoom stops、fallback overlap 和进度映射测试。
+  - 页式左右格优先、长条不退化、单个局部 panel、单个超屏 panel 的重叠兜底、相机 scale、真实包子页 4 行/5 个顺序 zoom stops、fallback overlap 和进度映射测试。
 
 ## 操作与已知限制
 

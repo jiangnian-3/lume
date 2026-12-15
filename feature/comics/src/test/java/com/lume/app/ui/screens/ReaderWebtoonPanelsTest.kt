@@ -58,7 +58,17 @@ class ReaderWebtoonPanelsTest {
     }
 
     @Test
-    fun pageLayoutPrefersTwoDimensionalPanelsOverFullWidthBands() {
+    fun aSingleTallDetectedPanelUsesOverlappingSlicesInsideItsBounds() {
+        val panel = PageRect(0.05f, 0.1f, 0.95f, 0.9f)
+        val slices = webtoonPanelSequence(listOf(panel), pageHeightPx = 4_000f, viewportHeightPx = 1_000f)
+        assertTrue(slices.size > 2)
+        assertEquals(0.1f, slices.first().top, 0f)
+        assertEquals(0.9f, slices.last().bottom, 0f)
+        assertTrue(slices.all { it.left == panel.left && it.right == panel.right })
+        assertTrue(slices.zipWithNext().all { (a, b) -> b.top < a.bottom && b.top > a.top })
+    }
+
+
         val pagePanels = listOf(
             PageRect(0.05f, 0.05f, 0.45f, 0.4f),
             PageRect(0.55f, 0.05f, 0.95f, 0.4f),
