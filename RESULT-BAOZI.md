@@ -2,7 +2,15 @@
 
 ## Status
 
-Implementation and live source probes are complete. CI, signed APK, and phone copy are pending the branch push; this section will be replaced with verified build/install evidence before final delivery.
+Implementation, live source probes, CI tests/build, local APK signing and local artifact verification are complete. Phone copy is pending a remote Cloudflare tunnel failure: the prescribed local `cloudflared access tcp` listener is up, but the Access hostname returns Cloudflare HTTP 530 / error 1033, and SSH resets. The tunnel client was restarted as prescribed; this indicates no active remote tunnel connector. The local, verified APK is ready at `../lume-zh-baozi.apk`.
+
+- Branch: `zh-cn`
+- Source commit: `a3ba564cc714dd135677649efe7766653a9e7ff9`
+- Successful `zh-build`: [run 49550387640](https://github.com/jiangnian-3/lume/actions/runs/49550387640)
+- CI passed: `:core:model:test`, `:core:data:testDebugUnitTest`, `:feature:comics:testDebugUnitTest`, then manga release APK build and artifact upload.
+- Signed APK: `../lume-zh-baozi.apk`; **6,785,607 bytes**; SHA-256 `fa7fdf626316a3d882134596453103c0726c2e5074a2f2b50f123e9e65f50f83`.
+- Signature: apksigner verified v2/v3; certificate SHA-256 `5e350e02cdad96de98b0ffff8e941ea0210ad1bfa73a029f5d9282c9df2a79d1`, matching the existing release key. `zipalign -c -P 16 4` passed; package `com.lume.app`, version `1.29.0-zh`.
+- Phone transfer: not yet complete. Local SSH tunnel restarted; Cloudflare currently returns HTTP 530, error 1033 (no active tunnel connection). After the remote tunnel recovers, copy the APK to `/sdcard/Download/lume-zh-baozi.apk` and verify its byte count and SHA-256 against the values above.
 
 ## Baozi source choice and live evidence
 
