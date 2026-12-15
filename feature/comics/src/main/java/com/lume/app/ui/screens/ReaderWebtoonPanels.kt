@@ -1,6 +1,7 @@
 package com.lume.app.ui.screens
 
 import com.lume.app.domain.page.PageRect
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
 
@@ -14,9 +15,45 @@ import kotlin.math.min
  * Vertical reading order for horizontal webtoon bands. The detector can return touching or
  * overlapping rectangles; sorting by their leading edge keeps progression deterministic.
  */
-internal fun orderedWebtoonPanels(panels: List<PageRect>): List<PageRect> = panels
-    .filter { it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() && it.width > 0f && it.height > 0f }
-    .sortedWith(compareBy<PageRect> { it.top }.thenBy { it.left }.thenBy { it.bottom })
+internal fun orderedWebtoonPanels(panels: List<PageRect>): List<PageRect> {
+    val valid = panels.filter {
+        it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() &&
+            it.width > 0f && it.height > 0f
+    }.sortedWith(compareBy<PageRect> { it.top }.thenBy { it.left }.thenBy { it.bottom })
+    if (valid.size <= 1) return valid
+
+    // A detector can move the top edge of two panels in one printed row by a few reduced-image
+    // pixels. Cluster by the leading edge first, then sort each row left-to-right; sorting only by
+    // raw top made the right panel win when its border was one pixel higher.
+    val rows = ArrayList<MutableList<PageRect>>()
+    for (panel in valid) {
+        val row = rows.lastOrNull { abs(panel.top - it.first().top) <= PANEL_ROW_TOP_TOLERANCE }
+        if (row == null) rows += mutableListOf(panel) else row += panel
+    }
+    return rows.flatMap { row -> row.sortedWith(compareBy<PageRect> { it.left }.thenBy { it.top }) }
+}
+
+/**
+ * Prefer the detector's two-dimensional page panels when it found a real column split. A vertical
+ * strip still uses its horizontal bands: those are deliberately full-width and avoid turning a
+ * noisy column projection into false side-by-side panels.
+ */
+internal fun preferredWebtoonPanels(
+    pagePanels: List<PageRect>,
+    bands: List<PageRect>,
+): List<PageRect> {
+    val panels = orderedWebtoonPanels(pagePanels)
+    val orderedBands = orderedWebtoonPanels(bands)
+    val hasSideBySideRow = panels.indices.any { i ->
+        panels.indices.any { j ->
+            i != j && abs(panels[i].top - panels[j].top) <= PANEL_ROW_TOP_TOLERANCE &&
+                abs(panels[i].left - panels[j].left) > PANEL_ROW_TOP_TOLERANCE
+        }
+    }
+    val meaningfulSinglePanel = orderedBands.size <= 1 && panels.size == 1 &&
+        (panels[0].width < WEBTOON_FULL_WIDTH_FRACTION || panels[0].top > PANEL_EDGE_TOLERANCE || panels[0].bottom < 1f - PANEL_EDGE_TOLERANCE)
+    return if (panels.size > orderedBands.size || hasSideBySideRow || meaningfulSinglePanel) panels else orderedBands
+}
 
 /**
  * Screen-height slices for a full-bleed strip or an unusually tall detected band. Neighboring
@@ -55,7 +92,17 @@ internal fun webtoonPanelSequence(
     viewportHeightPx: Float,
 ): List<PageRect> {
     val ordered = orderedWebtoonPanels(detected)
-    if (ordered.size <= 1) return fallbackPanelRects(pageHeightPx, viewportHeightPx)
+    if (ordered.isEmpty()) return fallbackPanelRects(pageHeightPx, viewportHeightPx)
+    if (ordered.size == 1) {
+        val panel = ordered.single()
+        val wholePage = panel.left <= PANEL_EDGE_TOLERANCE && panel.right >= 1f - PANEL_EDGE_TOLERANCE &&
+            panel.top <= PANEL_EDGE_TOLERANCE && panel.bottom >= 1f - PANEL_EDGE_TOLERANCE
+        return if (wholePage && pageHeightPx > viewportHeightPx * 1.08f) {
+            fallbackPanelRects(pageHeightPx, viewportHeightPx)
+        } else {
+            listOf(panel)
+        }
+    }
     return ordered.flatMap { panel ->
         if (panel.height * pageHeightPx > viewportHeightPx * WEBTOON_PANEL_VIEWPORT_FRACTION) {
             fallbackPanelRects(pageHeightPx, viewportHeightPx, panel.top, panel.bottom)
@@ -64,6 +111,22 @@ internal fun webtoonPanelSequence(
             listOf(panel)
         }
     }.sortedWith(compareBy<PageRect> { it.top }.thenBy { it.left })
+}
+
+/** Scale needed to contain one detected panel, with a small breathing margin around its frame. */
+internal fun guidedPanelScale(
+    panel: PageRect,
+    pageWidthPx: Float,
+    pageHeightPx: Float,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+): Float {
+    if (!pageWidthPx.isFinite() || !pageHeightPx.isFinite() || pageWidthPx <= 0f || pageHeightPx <= 0f ||
+        !viewportWidthPx.isFinite() || !viewportHeightPx.isFinite() || viewportWidthPx <= 0f || viewportHeightPx <= 0f
+    ) return 1f
+    val widthFit = viewportWidthPx / (pageWidthPx * panel.width).coerceAtLeast(1f)
+    val heightFit = viewportHeightPx / (pageHeightPx * panel.height).coerceAtLeast(1f)
+    return (min(widthFit, heightFit) * GUIDED_PANEL_FILL).coerceIn(1f, 4.5f)
 }
 
 /** Resume at the band containing the saved vertical spot, or the nearest band if it falls in a gutter. */
@@ -85,3 +148,7 @@ internal fun panelProgress(panel: PageRect): Float = ((panel.top + panel.bottom)
 
 private const val WEBTOON_PANEL_VIEWPORT_FRACTION = 0.84f
 private const val WEBTOON_PANEL_OVERLAP = 0.12f
+private const val PANEL_ROW_TOP_TOLERANCE = 0.08f
+private const val PANEL_EDGE_TOLERANCE = 0.02f
+private const val WEBTOON_FULL_WIDTH_FRACTION = 0.92f
+private const val GUIDED_PANEL_FILL = 0.94f

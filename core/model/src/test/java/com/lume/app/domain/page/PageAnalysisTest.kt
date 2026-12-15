@@ -1,7 +1,7 @@
 package com.lume.app.domain.page
 
+import javax.imageio.ImageIO
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +23,32 @@ class PageAnalysisTest {
     private fun box(x0: Int, y0: Int, x1: Int, y1: Int) = intArrayOf(x0, y0, x1, y1)
 
     private fun close(expected: Float, actual: Float) = assertEquals(expected, actual, 0.011f)
+
+    @Test
+    fun `real Baozi page fixture finds five panels and four horizontal bands`() {
+        val image = (javaClass.getResourceAsStream("/fixtures/baozi-page-3.png")
+            ?: error("Baozi fixture must be packaged in test resources")).use { input ->
+            ImageIO.read(input) ?: error("Baozi fixture must be a readable PNG")
+        }
+        val pixels = IntArray(image.width * image.height)
+        image.getRGB(0, 0, image.width, image.height, pixels, 0, image.width)
+        val grid = LumaGrid.fromArgb(pixels, image.width, image.height)
+
+        val panels = PageAnalysis.panels(grid, PanelOrder.LeftToRight)
+        assertEquals(5, panels.size)
+        close(0.0375f, panels[0].left)
+        close(0.6025f, panels[0].right)
+        close(0.61f, panels[1].left)
+        close(0.955f, panels[1].right)
+        close(0.4488f, panels[2].top)
+        close(0.6016f, panels[2].bottom)
+        assertTrue(panels.zipWithNext().all { (a, b) -> b.top >= a.top })
+        assertTrue(panels[0].left < panels[1].left)
+
+        val bands = PageAnalysis.panels(grid, PanelOrder.Vertical)
+        assertEquals(4, bands.size)
+        assertTrue(bands.all { it.width > 0.9f })
+    }
 
     @Test
     fun `rectangle contains another only when wholly inside`() {

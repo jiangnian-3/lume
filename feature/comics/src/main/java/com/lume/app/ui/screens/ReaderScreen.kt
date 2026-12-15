@@ -117,7 +117,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.min
 import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -667,7 +666,8 @@ private fun WebtoonReader(
         val aspect = layout?.aspect ?: vm.aspectOf(item.chapter.id, item.indexInChapter)
         val pageHeight = measuredHeight ?: aspect?.takeIf { it > 0f }?.let { itemWidth / it }
             ?: viewportHeight.toFloat().coerceAtLeast(1f)
-        return webtoonPanelSequence(layout?.bands.orEmpty(), pageHeight, viewportHeight.toFloat())
+        val detected = layout?.let { preferredWebtoonPanels(it.panelsLeftToRight, it.bands) }.orEmpty()
+        return webtoonPanelSequence(detected, pageHeight, viewportHeight.toFloat())
     }
 
     suspend fun showGuidedPanel(index: Int, panelIndex: Int, animate: Boolean): Boolean {
@@ -703,10 +703,13 @@ private fun WebtoonReader(
             sideMarginPx.toFloat() + (panel.left + panel.right) / 2f * pageWidth,
             (visible?.offset?.toFloat() ?: 0f) + panelProgress(panel) * pageHeight,
         )
-        val targetScale = min(
-            viewportW / (pageWidth * panel.width).coerceAtLeast(1f),
-            viewportH / (pageHeight * panel.height).coerceAtLeast(1f),
-        ).times(0.94f).coerceIn(1f, 4.5f)
+        val targetScale = guidedPanelScale(
+            panel = panel,
+            pageWidthPx = pageWidth,
+            pageHeightPx = pageHeight,
+            viewportWidthPx = viewportW.toFloat(),
+            viewportHeightPx = viewportH.toFloat(),
+        )
         camera.animateCameraTo(targetScale, focal, animate = animate && !vm.settings.eInk)
         return true
     }

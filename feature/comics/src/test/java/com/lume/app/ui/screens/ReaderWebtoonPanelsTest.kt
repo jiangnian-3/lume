@@ -52,6 +52,86 @@ class ReaderWebtoonPanelsTest {
     }
 
     @Test
+    fun onePartialPanelDoesNotCollapseToScreenHeightFallback() {
+        val panel = PageRect(0.05f, 0.1f, 0.95f, 0.4f)
+        assertEquals(listOf(panel), webtoonPanelSequence(listOf(panel), 2_000f, 1_000f))
+    }
+
+    @Test
+    fun pageLayoutPrefersTwoDimensionalPanelsOverFullWidthBands() {
+        val pagePanels = listOf(
+            PageRect(0.05f, 0.05f, 0.45f, 0.4f),
+            PageRect(0.55f, 0.05f, 0.95f, 0.4f),
+            PageRect(0.05f, 0.45f, 0.95f, 0.9f),
+        )
+        val bands = listOf(
+            PageRect(0.05f, 0.05f, 0.95f, 0.4f),
+            PageRect(0.05f, 0.45f, 0.95f, 0.9f),
+        )
+        assertEquals(pagePanels, preferredWebtoonPanels(pagePanels, bands))
+    }
+
+    @Test
+    fun longStripKeepsFullWidthBandsWhenThereIsNoColumnSplit() {
+        val strip = listOf(
+            PageRect(0f, 0f, 1f, 0.32f),
+            PageRect(0f, 0.34f, 1f, 0.68f),
+            PageRect(0f, 0.7f, 1f, 1f),
+        )
+        assertEquals(strip, preferredWebtoonPanels(strip, strip))
+    }
+
+    @Test
+    fun guidedCameraScaleEnlargesSmallPanelsButDoesNotUpscaleWholePage() {
+        val small = guidedPanelScale(
+            PageRect(0.2f, 0.1f, 0.8f, 0.25f),
+            pageWidthPx = 1_000f,
+            pageHeightPx = 2_000f,
+            viewportWidthPx = 1_000f,
+            viewportHeightPx = 1_000f,
+        )
+        assertTrue("a small panel should be enlarged", small > 1.2f)
+        assertEquals(
+            1f,
+            guidedPanelScale(PageRect.Full, 1_000f, 2_000f, 1_000f, 1_000f),
+            0f,
+        )
+    }
+
+    @Test
+    fun realBaoziPageHasFivePanelsInReadingOrder() {
+        val panels = realBaoziPage3Panels()
+        assertEquals("Baozi page 3 should have two top panels and three horizontal panels", 5, panels.size)
+        assertTrue(panels[0].top < panels[1].top + 0.01f)
+        assertTrue(panels[0].left < panels[1].left)
+        assertTrue(panels[1].bottom < panels[2].top)
+        assertTrue(panels[2].width > 0.9f)
+        assertTrue(panels[2].top < panels[3].top && panels[3].top < panels[4].top)
+        assertTrue(panels.all { it.left >= 0f && it.top >= 0f && it.right <= 1f && it.bottom <= 1f })
+    }
+
+    @Test
+    fun realBaoziPageVerticalBandsKeepFourStoryRows() {
+        val panels = realBaoziPage3Panels()
+        val bands = listOf(
+            PageRect(0.0375f, panels[0].top, 0.955f, panels[0].bottom),
+            PageRect(0.0375f, panels[2].top, 0.955f, panels[2].bottom),
+            PageRect(0.0375f, panels[3].top, 0.955f, panels[3].bottom),
+            PageRect(0.0375f, panels[4].top, 0.955f, panels[4].bottom),
+        )
+        assertEquals(4, preferredWebtoonPanels(panels, bands).size)
+        assertTrue(preferredWebtoonPanels(panels, bands).all { it.width > 0.9f })
+    }
+
+    private fun realBaoziPage3Panels(): List<PageRect> = listOf(
+        PageRect(0.0375f, 0.0362f, 0.6025f, 0.4331f),
+        PageRect(0.61f, 0.0362f, 0.955f, 0.4331f),
+        PageRect(0.0375f, 0.4488f, 0.955f, 0.6016f),
+        PageRect(0.0375f, 0.6173f, 0.955f, 0.7811f),
+        PageRect(0.0375f, 0.7969f, 0.955f, 0.948f),
+    )
+
+    @Test
     fun savedProgressMapsToContainingOrNearestPanel() {
         val panels = listOf(PageRect(0f, 0f, 1f, 0.3f), PageRect(0f, 0.4f, 1f, 0.7f), PageRect(0f, 0.8f, 1f, 1f))
         assertEquals(1, panelIndexForProgress(panels, 0.55f))
