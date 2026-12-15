@@ -67,8 +67,8 @@ class ReaderWebtoonPanelsTest {
         assertTrue(slices.all { it.left == panel.left && it.right == panel.right })
         assertTrue(slices.zipWithNext().all { (a, b) -> b.top < a.bottom && b.top > a.top })
     }
-
-
+    @Test
+    fun pageLayoutPrefersTwoDimensionalPanelsOverFullWidthBands() {
         val pagePanels = listOf(
             PageRect(0.05f, 0.05f, 0.45f, 0.4f),
             PageRect(0.55f, 0.05f, 0.95f, 0.4f),
