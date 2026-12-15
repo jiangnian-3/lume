@@ -21,11 +21,11 @@ class GenericSourceEngineTest {
 
     @Test
     fun schemaReportsExactMissingFieldAndUnsupportedMode() {
-        val missing = apiPack().replace("\"title\": \"$.name\",", "")
+        val missing = apiPack().replace("\"title\":\"$.name\",", "")
         val missingError = runCatching { GenericPackSpec.validate(missing) }.exceptionOrNull()?.message.orEmpty()
         assertTrue(missingError, missingError.contains("engineConfig.generic.mapping.title"))
 
-        val badMode = apiPack().replace("\"mode\": \"api\"", "\"mode\": \"javascript\"")
+        val badMode = apiPack().replace("\"mode\":\"api\"", "\"mode\":\"javascript\"")
         val modeError = runCatching { GenericPackSpec.validate(badMode) }.exceptionOrNull()?.message.orEmpty()
         assertTrue(modeError, modeError.contains("engineConfig.generic.mode"))
     }
@@ -36,7 +36,7 @@ class GenericSourceEngineTest {
         val pathError = runCatching { GenericPackSpec.validate(badPath) }.exceptionOrNull()?.message.orEmpty()
         assertTrue(pathError, pathError.contains("mapping.listPath"))
 
-        val unknown = apiPack().replace("\"popular\": \"/api/popular?page={page}\",", "\"populer\": \"/api/popular?page={page}\",\n        \"popular\": \"/api/popular?page={page}\",")
+        val unknown = apiPack().replace("\"popular\":\"/api/popular?page={page}\",", "\"populer\":\"/api/popular?page={page}\",\n        \"popular\":\"/api/popular?page={page}\",")
         val keyError = runCatching { GenericPackSpec.validate(unknown) }.exceptionOrNull()?.message.orEmpty()
         assertTrue(keyError, keyError.contains("endpoints.populer"))
     }
