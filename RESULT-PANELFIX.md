@@ -48,7 +48,7 @@ aa36c80c7d38178cb3384a04ec0c9a31dea72cf46c7bc94a3a6519eb69ef10218
 
 `PanelOrder.Vertical` 对同一页给出 4 条横带：顶部左右两个格所在的同一行，以及下面三个全宽横格。也就是说，原检测器不是只返回一个整页兜底；**实际根因是 reader 选错了 `bands` 字段**。
 
-这份真实页样本现在由 `PageAnalysisTest` 直接读入并断言：5 格、前两格同一行且左格先、后面 3 条横带的顺序和大致坐标。读取样本的测试不是只测手工构造的矩形。
+这份真实页样本现在由 `PageAnalysisTest` 直接读入并断言：5 个 zoom panel（顶部左右两格分别保留），组成 4 个视觉行；前两格同行左格先，下面 3 格各占一行，坐标大致正确。Webtoon reader 会按 5 个矩形逐个推进，而不是把顶部左右两格合并；`PanelOrder.Vertical` 对同一页仍由 model 测试断言为 4 条横带。测试样本不是只测手工构造的矩形。
 
 ## 现成方案调研与取舍
 
@@ -85,7 +85,7 @@ aa36c80c7d38178cb3384a04ec0c9a31dea72cf46c7bc94a3a6519eb69ef10218
 - `core/model/src/test/resources/fixtures/baozi-page-3.png`
   - 真实包子页的缩小测试样本。
 - `feature/comics/src/test/java/com/lume/app/ui/screens/ReaderWebtoonPanelsTest.kt`
-  - 页式左右格优先、长条不退化、单个局部 panel、相机 scale、真实包子页 5 格/4 横带、fallback overlap 和进度映射测试。
+  - 页式左右格优先、长条不退化、单个局部 panel、相机 scale、真实包子页 4 行/5 个顺序 zoom stops、fallback overlap 和进度映射测试。
 
 ## 操作与已知限制
 
@@ -100,6 +100,7 @@ aa36c80c7d38178cb3384a04ec0c9a31dea72cf46c7bc94a3a6519eb69ef10218
 - 分支：`zh-cn`
 - CI 命令：`./gradlew --no-configuration-cache :core:model:test :core:data:testDebugUnitTest :feature:comics:testDebugUnitTest`
 - CI 构建命令：`./gradlew --no-configuration-cache :app:assembleMangaRelease`
-- Actions：待 push 后记录成功 run 链接和 commit。
+- Actions 第一次验证：run 49659298833 失败于 `realBaoziPageVerticalBandsKeepFourStoryRows` 的行数断言。根因是测试把视觉“4 行”误当成相机“4 个 stop”；实际正确体验是 4 行共 5 格（顶部同行两格分开推进），不能把这两格合并。修订测试改为同时断言四个 row tiers 和 5 个 zoom stops，再继续跑后续 CI。
+- Actions：待后续 push 后记录三组单测/构建通过的 run 链接和 commit。
 - 签名 APK：待 CI artifact 下载、`zipalign`、`apksigner` 验证后写入 `../lume-zh-panelfix.apk`。
 - 手机传输：待签名验收后复制到 `/sdcard/Download/lume-zh-panelfix.apk`，再核对手机端字节数和 SHA-256。

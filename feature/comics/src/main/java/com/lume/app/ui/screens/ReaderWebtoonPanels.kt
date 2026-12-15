@@ -15,12 +15,12 @@ import kotlin.math.min
  * Vertical reading order for horizontal webtoon bands. The detector can return touching or
  * overlapping rectangles; sorting by their leading edge keeps progression deterministic.
  */
-internal fun orderedWebtoonPanels(panels: List<PageRect>): List<PageRect> {
+internal fun orderedWebtoonPanelRows(panels: List<PageRect>): List<List<PageRect>> {
     val valid = panels.filter {
         it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() &&
             it.width > 0f && it.height > 0f
     }.sortedWith(compareBy<PageRect> { it.top }.thenBy { it.left }.thenBy { it.bottom })
-    if (valid.size <= 1) return valid
+    if (valid.isEmpty()) return emptyList()
 
     // A detector can move the top edge of two panels in one printed row by a few reduced-image
     // pixels. Cluster by the leading edge first, then sort each row left-to-right; sorting only by
@@ -30,8 +30,12 @@ internal fun orderedWebtoonPanels(panels: List<PageRect>): List<PageRect> {
         val row = rows.lastOrNull { abs(panel.top - it.first().top) <= PANEL_ROW_TOP_TOLERANCE }
         if (row == null) rows += mutableListOf(panel) else row += panel
     }
-    return rows.flatMap { row -> row.sortedWith(compareBy<PageRect> { it.left }.thenBy { it.top }) }
+    return rows.map { row -> row.sortedWith(compareBy<PageRect> { it.left }.thenBy { it.top }) }
 }
+
+/** Flatten row-grouped panels in story order: top-to-bottom rows, left-to-right within each row. */
+internal fun orderedWebtoonPanels(panels: List<PageRect>): List<PageRect> =
+    orderedWebtoonPanelRows(panels).flatten()
 
 /**
  * Prefer the detector's two-dimensional page panels when it found a real column split. A vertical

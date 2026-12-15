@@ -111,16 +111,26 @@ class ReaderWebtoonPanelsTest {
     }
 
     @Test
-    fun realBaoziPageVerticalBandsKeepFourStoryRows() {
+    fun realBaoziPageKeepsFourStoryRowsAndFivePanelStops() {
         val panels = realBaoziPage3Panels()
+        val rows = orderedWebtoonPanelRows(panels)
         val bands = listOf(
             PageRect(0.0375f, panels[0].top, 0.955f, panels[0].bottom),
             PageRect(0.0375f, panels[2].top, 0.955f, panels[2].bottom),
             PageRect(0.0375f, panels[3].top, 0.955f, panels[3].bottom),
             PageRect(0.0375f, panels[4].top, 0.955f, panels[4].bottom),
         )
-        assertEquals(4, preferredWebtoonPanels(panels, bands).size)
-        assertTrue(preferredWebtoonPanels(panels, bands).all { it.width > 0.9f })
+        val sequence = preferredWebtoonPanels(panels, bands)
+
+        // The first story row is a true two-panel tier: it must remain two zoom stops, not be
+        // merged into a single band. Together with the three lower full-width panels this is
+        // four visual rows and five sequential panel stops.
+        assertEquals(listOf(2, 1, 1, 1), rows.map { it.size })
+        assertEquals(5, sequence.size)
+        assertTrue(sequence[0].width < 0.6f && sequence[1].width < 0.6f)
+        assertTrue(sequence.drop(2).all { it.width > 0.9f })
+        assertTrue(sequence[0].left < sequence[1].left)
+        assertTrue(sequence[2].top < sequence[3].top && sequence[3].top < sequence[4].top)
     }
 
     private fun realBaoziPage3Panels(): List<PageRect> = listOf(
