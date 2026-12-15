@@ -145,7 +145,7 @@ class GenericSourceEngine(
 
     private suspend fun fetch(operation: String, values: Map<String, String>): String {
         val template = spec.endpoints[operation]
-            ?: if (operation == "chapters") spec.endpoints["details"] else null
+            ?: (if (operation == "chapters") spec.endpoints["details"] else null)
             ?: throw SourceFetchException("${manifest.name}: generic.endpoints.$operation is missing")
         val url = substitute(template, values)
         return http.get(resolveUrl(base, url), source = manifest).body
@@ -195,7 +195,7 @@ class GenericSourceEngine(
     private fun substitute(template: String, values: Map<String, String>): String =
         Regex("\\{([A-Za-z]+)}").replace(template) { match ->
             val key = match.groupValues[1]
-            val value = values[key] ?: throw SourceFetchException("${manifest.name}: unknown URL placeholder {\$key}")
+            val value = values[key] ?: throw SourceFetchException("${manifest.name}: unknown URL placeholder {${key}}")
             when (key) {
                 "query" -> java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
                 "id", "chapterId" -> value
