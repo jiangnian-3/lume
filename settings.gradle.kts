@@ -12,6 +12,16 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // Robolectric's instrumented Android platform jars are large and Maven Central can rate-limit
+        // shared CI egress with HTTP 429. Use Google's Central mirror for these two modules first;
+        // keep Maven Central below as a fallback for artifacts not yet mirrored.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+            name = "MavenCentralGoogleMirror"
+            content {
+                includeModule("org.robolectric", "android-all")
+                includeModule("org.robolectric", "android-all-instrumented")
+            }
+        }
         mavenCentral()
     }
 }
