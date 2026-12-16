@@ -70,6 +70,31 @@ has_regex() {
   python3 ci/ui_tree.py has "$xml" --regex "$pattern"
 }
 
+UPDATE_DISMISSALS=0
+UPDATE_PROMPT_REGEX='^(Lume .* (is available|已发布)|Lume .* (发布了|有新版本)|.*(发现新版本|新版本.*可用))$'
+
+# The automatic updater fetches releases asynchronously, so its modal may appear after the
+# deep-linked title screen is already visible. Handle it during every UI wait, not just startup.
+dismiss_optional_update_if_visible() {
+  if ! has_regex "$UPDATE_PROMPT_REGEX"; then
+    return 1
+  fi
+  UPDATE_DISMISSALS=$((UPDATE_DISMISSALS + 1))
+  capture "update-prompt-${UPDATE_DISMISSALS}"
+  if (( UPDATE_DISMISSALS > 3 )); then
+    fail "release update prompt remained after ${UPDATE_DISMISSALS} dismiss attempts"
+  fi
+  if has_regex '^(Later|later|稍后)$'; then
+    tap_regex '^(Later|later|稍后)$' "defer optional app update"
+  elif has_regex '^(Skip|skip|跳过)$'; then
+    tap_regex '^(Skip|skip|跳过)$' "dismiss optional app update"
+  else
+    fail "update prompt is visible but exposes no supported dismiss button"
+  fi
+  echo "UPDATE_PROMPT_DISMISSED count=${UPDATE_DISMISSALS}"
+  return 0
+}
+
 wait_for_regex() {
   local pattern="$1"
   local timeout="${2:-90}"
@@ -78,9 +103,14 @@ wait_for_regex() {
   local attempt=0
   while (( SECONDS < deadline )); do
     attempt=$((attempt + 1))
-    if dump_ui "$CURRENT_XML" && has_regex "$pattern"; then
-      echo "UI_READY $label after ${attempt} poll(s)"
-      return 0
+    if dump_ui "$CURRENT_XML"; then
+      if dismiss_optional_update_if_visible; then
+        continue
+      fi
+      if has_regex "$pattern"; then
+        echo "UI_READY $label after ${attempt} poll(s)"
+        return 0
+      fi
     fi
     sleep 2
   done
@@ -90,44 +120,6 @@ wait_for_regex() {
   fail "timed out after ${timeout}s waiting for $label"
 }
 
-wait_for_title_detail() {
-  local timeout="${1:-120}"
-  local deadline=$((SECONDS + timeout))
-  local attempt=0
-  local dismissals=0
-  local update_pattern='^(Lume .* (is available|已发布)|Lume .* (发布了|有新版本)|.*(发现新版本|新版本.*可用))$'
-  while (( SECONDS < deadline )); do
-    attempt=$((attempt + 1))
-    if dump_ui "$CURRENT_XML"; then
-      # UpdateUi shows a modal on fresh installs when a newer release is found. Dismiss it with
-      # the visible Later control before checking the deep-linked title; never click fixed coords.
-      if has_regex "$update_pattern"; then
-        dismissals=$((dismissals + 1))
-        capture "update-prompt-${dismissals}"
-        if (( dismissals > 3 )); then
-          fail "release update prompt remained after ${dismissals} dismiss attempts"
-        fi
-        if has_regex '^(Later|later|稍后)$'; then
-          tap_regex '^(Later|later|稍后)$' "defer optional app update"
-        elif has_regex '^(Skip|skip|跳过)$'; then
-          tap_regex '^(Skip|skip|跳过)$' "dismiss optional app update"
-        else
-          fail "update prompt is visible but exposes no supported dismiss button"
-        fi
-        continue
-      fi
-      if has_regex "$TITLE_HINT"; then
-        echo "UI_READY Baozi title detail after ${attempt} poll(s); update dismissals=${dismissals}"
-        return 0
-      fi
-    fi
-    sleep 2
-  done
-  dump_ui evidence/states/timeout.xml || true
-  python3 ci/ui_tree.py list evidence/states/timeout.xml --package "$PACKAGE_NAME" > evidence/states/timeout-summary.txt 2>&1 || true
-  cat evidence/states/timeout-summary.txt || true
-  fail "timed out after ${timeout}s waiting for Baozi title detail"
-}
 
 json_point() {
   local xml="$1"
@@ -201,7 +193,7 @@ open_title_and_episode() {
   echo "OPEN_SOURCE_TITLE $TITLE_URL"
   adb shell am force-stop "$PACKAGE_NAME" || true
   adb shell am start -W -n "$PACKAGE_NAME/.MainActivity" -a android.intent.action.VIEW -d "$TITLE_URL"
-  wait_for_title_detail 120
+  wait_for_regex "$TITLE_HINT" 120 "Baozi title detail"
   capture "title-detail"
   wait_for_regex "$READ_REGEX" 45 "title Read button"
   tap_regex "$READ_REGEX" "title Read button"
