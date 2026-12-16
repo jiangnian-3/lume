@@ -233,6 +233,47 @@ assert_reader_healthy() {
   fi
 }
 
+assert_guided_panel_centered() {
+  local mode="$1"
+  local tag="$2"
+  python3 - "$mode" "evidence/frames/$tag.logcat.txt" <<'PY' || fail "guided $mode aperture was not centered in $tag"
+import re
+import sys
+
+mode, path = sys.argv[1:]
+lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+if mode == "paged":
+    candidates = [line for line in lines if " D PanelSpotlight: " in line]
+    pattern = re.compile(
+        r"cut=Rect\.fromLTRB\(\s*([-+0-9.eE]+),\s*([-+0-9.eE]+),\s*([-+0-9.eE]+),\s*([-+0-9.eE]+)\)"
+        r".*?viewport=Size\(\s*([-+0-9.eE]+),\s*([-+0-9.eE]+)\)"
+    )
+else:
+    candidates = [line for line in lines if " D GuidedPanelCamera: mode=webtoon " in line]
+    pattern = re.compile(
+        r"screen=CameraRect\(left=([-+0-9.eE]+), top=([-+0-9.eE]+), right=([-+0-9.eE]+), bottom=([-+0-9.eE]+)\)"
+        r" viewport=([-+0-9.eE]+)x([-+0-9.eE]+)"
+    )
+if not candidates:
+    print(f"GUIDED_CENTER_SKIPPED mode={mode} no selected-panel camera move in this frame")
+    sys.exit(0)
+match = pattern.search(candidates[-1])
+if not match:
+    raise SystemExit(f"could not parse latest {mode} guided-camera geometry: {candidates[-1]}")
+left, top, right, bottom, width, height = map(float, match.groups())
+error_x = abs((left + right) / 2 - width / 2)
+error_y = abs((top + bottom) / 2 - height / 2)
+tolerance_x = max(6.0, width * 0.03)
+tolerance_y = max(8.0, height * 0.03)
+if error_x > tolerance_x or error_y > tolerance_y:
+    raise SystemExit(
+        f"{mode} selected frame center error={error_x:.1f}px,{error_y:.1f}px "
+        f"tolerance={tolerance_x:.1f}px,{tolerance_y:.1f}px geometry={left:.1f},{top:.1f},{right:.1f},{bottom:.1f}"
+    )
+print(f"GUIDED_CENTER mode={mode} tag={path.rsplit('/', 1)[-1]} error={error_x:.1f}px,{error_y:.1f}px viewport={width:.0f}x{height:.0f}")
+PY
+}
+
 wait_for_baozi_popular_title() {
   local title=""
   for ((poll = 1; poll <= 60; poll++)); do
@@ -382,6 +423,7 @@ capture_guided_frames() {
     tap_guided_step "$mode"
     assert_reader_healthy
     capture "$tag" evidence/frames
+    assert_guided_panel_centered "$mode" "$tag"
     frame_size="$(stat -c '%s' "evidence/frames/$tag.png")"
     if [ "$frame_size" -lt 40000 ]; then
       fail "reader frame screenshot is too small to contain a loaded comic page ($frame_size bytes): $tag"

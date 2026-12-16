@@ -9,6 +9,35 @@ import org.junit.Test
 
 class ReaderPagedSpotlightTest {
     @Test
+    fun floatRoundingBetweenWidePanelStopsUsesPanWithoutChangingZoom() {
+        assertTrue(guidedPanelZoomIsUnchanged(0.89635843f, 0.8963586f))
+        assertTrue(guidedPanelZoomIsUnchanged(1.2403101f, 1.2403101f))
+        assertFalse(guidedPanelZoomIsUnchanged(0.896f, 0.9f))
+        assertFalse(guidedPanelZoomIsUnchanged(Float.NaN, 0.9f))
+    }
+
+    @Test
+    fun panOnlyMoveRecentersTheSelectedPanelInViewportSpace() {
+        val page = Rect(-368f, -32.2f, 349.1f, 1106.1f)
+        val panel = PageRect(0.1590684f, 0.028346457f, 0.59639347f, 0.5905512f)
+        val viewport = Size(320f, 640f)
+        val before = panelBoundsInViewport(panel, page)
+        val delta = guidedPanelPanDelta(panel, page, viewport) ?: error("valid camera bounds must produce a pan")
+        val after = Rect(
+            before.left + delta.x,
+            before.top + delta.y,
+            before.right + delta.x,
+            before.bottom + delta.y,
+        )
+
+        assertTrue("the failing telemetry placed this panel off-screen", before.center.x < 64f)
+        assertEquals(viewport.width / 2f, after.center.x, 0.001f)
+        assertEquals(viewport.height / 2f, after.center.y, 0.001f)
+        assertEquals(before.width, after.width, 0f)
+        assertEquals(before.height, after.height, 0f)
+    }
+
+    @Test
     fun scrimLeavesTheSelectedPanelApertureUnpainted() {
         val viewport = Size(320f, 640f)
         val cut = Rect(20f, 30f, 300f, 400f)

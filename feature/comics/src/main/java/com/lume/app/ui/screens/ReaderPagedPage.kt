@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -58,6 +59,7 @@ import me.saket.telephoto.zoomable.spatial.CoordinateSpace
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
 import me.saket.telephoto.zoomable.zoomable
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // Pages in the paged modes: subsampled decoding and sharp zoom (Telephoto), a region of the page
@@ -226,6 +228,28 @@ internal fun panelBoundsInViewport(panel: PageRect, imageBounds: Rect): Rect = R
     right = imageBounds.left + panel.right * imageBounds.width,
     bottom = imageBounds.top + panel.bottom * imageBounds.height,
 )
+
+/**
+ * Telephoto's focal-point pan-only path requires bit-identical zoom values. A few Float ulps
+ * between neighboring stops can otherwise suppress the pan while leaving the new aperture off-screen.
+ */
+internal fun guidedPanelZoomIsUnchanged(targetScale: Float, currentScale: Float): Boolean {
+    if (!targetScale.isFinite() || !currentScale.isFinite() || targetScale <= 0f || currentScale <= 0f) return false
+    val tolerance = maxOf(abs(targetScale), abs(currentScale)) * GUIDED_PANEL_SCALE_EPSILON
+    return abs(targetScale - currentScale) <= tolerance
+}
+
+/** The viewport-space pan that centers [panel] using its current transformed page bounds. */
+internal fun guidedPanelPanDelta(panel: PageRect, imageBounds: Rect, viewport: Size): Offset? {
+    if (imageBounds.isEmpty || !viewport.width.isFinite() || !viewport.height.isFinite() ||
+        viewport.width <= 0f || viewport.height <= 0f
+    ) return null
+    val frame = panelBoundsInViewport(panel, imageBounds)
+    if (frame.isEmpty) return null
+    return Offset(viewport.width / 2f - frame.center.x, viewport.height / 2f - frame.center.y)
+}
+
+private const val GUIDED_PANEL_SCALE_EPSILON = 0.0001f
 
 /** The four disjoint scrim rectangles around a clipped spotlight aperture. */
 internal fun panelSpotlightScrimRects(cut: Rect, viewport: Size): List<Rect> {

@@ -2,6 +2,7 @@ package com.lume.app.ui.screens
 
 import android.util.Log
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,7 @@ import com.lume.app.domain.ReaderMode
 import com.lume.app.domain.page.PageFit
 import com.lume.app.domain.page.PageRect
 import com.lume.app.domain.page.PanelOrder
+import com.lume.app.ui.theme.Motion
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -46,8 +48,8 @@ import me.saket.telephoto.zoomable.spatial.SpatialOffset
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
 
-// The paged modes (left to right, right to left): one page, half a wide page or a two-page
-// spread per screen, cropped borders, and guided panel view.
+// Guided camera transitions share the reader's established 850 ms emphasized-decelerate motion.
+private const val GUIDED_PANEL_CAMERA_ANIMATION_MS = 850
 
 /** Guided view on one strip item: the panel shown (index in reading order) and its rectangle. */
 private data class PanelStep(val panel: Int, val rect: PageRect)
@@ -304,12 +306,40 @@ private suspend fun stepPanel(
             val panel = stops[next]
             val move = zoom.panelMove(panel) ?: return false
             steps[key] = PanelStep(next, panel)
+            val transformation = zoom.contentTransformation
+            val imageBounds = with(zoom.coordinateSystem) {
+                contentBounds(clipToViewport = false).rectIn(CoordinateSpace.Viewport)
+            }
+            // Telephoto's moveToViewportCenter can pan at an unchanged zoom only when its Float
+            // zoom values are exactly equal. Slices of one wide panel can differ by a few ulps,
+            // so explicitly pan for a near-equal scale to avoid leaving the next stop off-screen.
+            val panDelta = if (guidedPanelZoomIsUnchanged(move.first, transformation.scale.scaleX)) {
+                guidedPanelPanDelta(panel, imageBounds, viewport)
+            } else {
+                null
+            }
             Log.d(
                 "GuidedPanelCamera",
-                "mode=paged page=$index stop=${next + 1}/${stops.size} panel=$panel scale=${move.first} content=$content viewport=$viewport",
+                "mode=paged page=$index stop=${next + 1}/${stops.size} panel=$panel scale=${move.first} currentScale=${transformation.scale.scaleX} panOnly=${panDelta != null} content=$content viewport=$viewport",
             )
-            // MoveToCenter asks Telephoto to pan even if the target scale is unchanged.
-            if (animate) zoom.zoomTo(move.first, move.second) else zoom.zoomTo(move.first, move.second, animationSpec = snap())
+            if (panDelta != null) {
+                if (animate) {
+                    zoom.panBy(
+                        panDelta,
+                        animationSpec = tween(GUIDED_PANEL_CAMERA_ANIMATION_MS, easing = Motion.EmphasizedDecelerate),
+                    )
+                } else {
+                    zoom.panBy(panDelta, animationSpec = snap())
+                }
+            } else if (animate) {
+                zoom.zoomTo(
+                    move.first,
+                    move.second,
+                    animationSpec = tween(GUIDED_PANEL_CAMERA_ANIMATION_MS, easing = Motion.EmphasizedDecelerate),
+                )
+            } else {
+                zoom.zoomTo(move.first, move.second, animationSpec = snap())
+            }
             true
         }
         next == -1 -> {
