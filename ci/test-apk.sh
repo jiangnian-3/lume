@@ -161,7 +161,7 @@ tap_regex() {
   x="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["x"])' <<< "$info")"
   y="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["y"])' <<< "$info")"
   echo "TAP label=$label point=($x,$y) ui-node=$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["bounds"], repr(d["text"]), repr(d["content_desc"]))' <<< "$info")"
-  adb shell input tap "$x" "$y"
+  adb shell input tap "$x" "$y" || fail "ADB tap failed for $label at ($x,$y)"
   sleep 0.5
 }
 
@@ -185,7 +185,7 @@ ensure_visible_regex() {
     x2="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["x2"])' <<< "$swipe")"
     y2="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["y2"])' <<< "$swipe")"
     echo "SCROLL label=$label from=($x1,$y1) to=($x2,$y2) derived-from=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bounds"])' <<< "$swipe")"
-    adb shell input swipe "$x1" "$y1" "$x2" "$y2" 350
+    adb shell input swipe "$x1" "$y1" "$x2" "$y2" 350 || fail "ADB swipe failed while revealing $label"
     sleep 0.4
   done
   fail "could not reveal $label by scrolling UIAutomator bounds"
@@ -200,7 +200,7 @@ tap_root_center() {
   x="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["x"])' <<< "$info")"
   y="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["y"])' <<< "$info")"
   echo "TAP reader-root-center=($x,$y) derived-from=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bounds"])' <<< "$info")"
-  adb shell input tap "$x" "$y"
+  adb shell input tap "$x" "$y" || fail "ADB center tap failed at ($x,$y)"
 }
 
 tap_paged_forward_from_ui_bounds() {
@@ -223,7 +223,7 @@ print(x,y1+height//2)
 PY
 ) || fail "could not derive paged forward tap from current UI bounds"
   echo "TAP paged-forward=($x,$y) rtl=$PAGED_READING_RTL tapZones=$PAGED_TAP_ZONES derived-from=$bounds"
-  adb shell input tap "$x" "$y"
+  adb shell input tap "$x" "$y" || fail "ADB paged-forward tap failed at ($x,$y)"
 }
 
 
@@ -351,7 +351,7 @@ open_baozi_popular_cover() {
   source_info="$(python3 ci/ui_tree.py control "$CURRENT_XML" --regex '包子漫画')" || fail "cannot read selected state for Baozi source"
   source_selected="$(control_is_true "$source_info")"
   [[ "$source_selected" == "true" ]] || fail "Baozi was not selected as the active source ($source_info)"
-  adb shell input keyevent 4
+  adb shell input keyevent 4 || fail "ADB Back key failed while closing the source manager"
   tap_regex '(发现|Catalog|Каталог)' "open the source catalog"
   local popular_title
   popular_title="$(wait_for_baozi_popular_title)"
@@ -421,7 +421,7 @@ configure_guided_mode() {
   [[ "$guided_checked" == "true" ]] || fail "$label guided panel mode did not become selected after tapping it (selected=$guided_checked)"
   echo "GUIDED_MODE_SELECTED mode=$label control=$guided_info"
   capture "$label-settings"
-  adb shell input keyevent 4
+  adb shell input keyevent 4 || fail "ADB Back key failed while closing reader settings"
   sleep 1
   wait_for_regex "$SETTINGS_REGEX" 30 "reader toolbar after closing settings"
   assert_reader_healthy
