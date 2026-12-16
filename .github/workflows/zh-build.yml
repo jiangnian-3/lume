@@ -12,6 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -28,3 +29,84 @@ jobs:
           name: manga-release-apk
           path: app/build/outputs/apk/manga/release/*.apk
           if-no-files-found: error
+
+      # Android requires a signed APK to install. Use a fresh, throw-away test key for this CI
+      # copy only; the real release key is never read, logged, or uploaded.
+      - name: Sign release APK with ephemeral CI-only key
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_apk="$(find app/build/outputs/apk/manga/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -s "$source_apk"
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$sdk_root"
+          build_tools="$(find "$sdk_root/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)"
+          zipalign="$build_tools/zipalign"
+          apksigner="$build_tools/apksigner"
+          test -x "$zipalign" && test -x "$apksigner"
+          test_keystore="$RUNNER_TEMP/lume-autotest-ephemeral.keystore"
+          aligned_apk="$RUNNER_TEMP/lume-manga-release-aligned.apk"
+          signed_apk="$RUNNER_TEMP/lume-manga-release-test-signed.apk"
+          test_password="$(openssl rand -hex 32)"
+          keytool -genkeypair -noprompt -keystore "$test_keystore" -storepass "$test_password" \
+            -alias lume-autotest -keypass "$test_password" -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname "CN=Lume CI UI Test,O=Ephemeral" >/dev/null 2>&1
+          "$zipalign" -f -P 16 -v 4 "$source_apk" "$aligned_apk" > "$RUNNER_TEMP/lume-autotest-zipalign.log"
+          "$apksigner" sign --ks "$test_keystore" --ks-pass "pass:$test_password" \
+            --key-pass "pass:$test_password" --out "$signed_apk" "$aligned_apk"
+          "$zipalign" -c -P 16 -v 4 "$signed_apk" > "$RUNNER_TEMP/lume-autotest-zipalign-check.log"
+          "$apksigner" verify --verbose "$signed_apk" > "$RUNNER_TEMP/lume-autotest-apksigner-verify.log"
+          rm -f "$test_keystore" "$aligned_apk"
+          echo "APK_TO_INSTALL=$signed_apk" >> "$GITHUB_ENV"
+          echo "Verified a test-only signature. Ephemeral key and signed copy stay out of repository and artifacts."
+
+      # End-to-end verification of the release APK payload built above. It is re-signed only for
+      # installation with the ephemeral test key; UIAutomator taps come only from XML bounds.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Cache API 33 emulator
+        id: avd-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-api33-google-apis-x86_64
+
+      - name: Create API 33 emulator snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated API 33 AVD snapshot."
+
+      - name: Install and test Baozi guided reader on API 33
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash ci/test-apk.sh
+
+      - name: Upload screenshots, UI trees, logcat and APK
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: apk-autotest-evidence
+          path: |
+            evidence/
+            app/build/outputs/apk/manga/release/*.apk
+          if-no-files-found: error
+          retention-days: 14

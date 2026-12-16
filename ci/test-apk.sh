@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+# Install the manga release APK in an API 33 emulator, open a real Baozi chapter,
+# enable guided panels in both reader modes, and save one UI tree + logcat per frame.
+set -Eeuo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+mkdir -p evidence/frames evidence/states
+exec > >(tee -a evidence/test-runner.log) 2>&1
+
+PACKAGE_NAME="com.lume.app"
+TITLE_URL="https://www.webmota.com/comic/yirenzhixia-dongmantang"
+TITLE_HINT="一人之下"
+GUIDED_REGEX='^(引导式分镜阅读|Guided panel view)$'
+SETTINGS_REGEX='^(设置|Settings)$'
+READ_REGEX='^(阅读|Read)$'
+WEBTOON_REGEX='^(条漫|Webtoon)$'
+PAGED_REGEX='^(从右向左|RTL)$'
+FRAME_COUNT="${FRAME_COUNT:-6}"
+CURRENT_XML="evidence/current-ui.xml"
+APK=""
+
+fail() {
+  echo "FAIL: $*" >&2
+  return 1
+}
+
+dump_ui() {
+  local destination="${1:-$CURRENT_XML}"
+  mkdir -p "$(dirname "$destination")"
+  adb shell uiautomator dump /sdcard/lume-window.xml >/dev/null 2>&1 || return 1
+  adb pull /sdcard/lume-window.xml "$destination" >/dev/null 2>&1 || return 1
+  test -s "$destination"
+}
+
+capture() {
+  local tag="$1"
+  local dir="${2:-evidence/states}"
+  mkdir -p "$dir"
+  adb exec-out screencap -p > "$dir/$tag.png"
+  dump_ui "$dir/$tag.xml"
+  adb logcat -d -v threadtime > "$dir/$tag.logcat.txt"
+  test -s "$dir/$tag.png"
+  test -s "$dir/$tag.xml"
+  test -s "$dir/$tag.logcat.txt"
+  local size
+  size="$(stat -c '%s' "$dir/$tag.png")"
+  echo "CAPTURE $dir/$tag.png ($size bytes)"
+  if [ "$size" -lt 12000 ]; then
+    fail "screenshot is implausibly small ($size bytes): $dir/$tag.png"
+  fi
+  if grep -Eiq 'FATAL EXCEPTION|Fatal signal [0-9]+|ANR in ' "$dir/$tag.logcat.txt"; then
+    grep -Ei 'FATAL EXCEPTION|Fatal signal [0-9]+|ANR in ' "$dir/$tag.logcat.txt" > evidence/crash-summary.txt || true
+    fail "crash/ANR detected; see $dir/$tag.logcat.txt"
+  fi
+  if ! adb shell pidof "$PACKAGE_NAME" >/dev/null 2>&1; then
+    fail "process $PACKAGE_NAME is not alive after capture $tag"
+  fi
+}
+
+has_text() {
+  local needle="$1"
+  local xml="${2:-$CURRENT_XML}"
+  python3 ci/ui_tree.py has "$xml" --text "$needle"
+}
+
+has_regex() {
+  local pattern="$1"
+  local xml="${2:-$CURRENT_XML}"
+  python3 ci/ui_tree.py has "$xml" --regex "$pattern"
+}
+
+wait_for_regex() {
+  local pattern="$1"
+  local timeout="${2:-90}"
+  local label="${3:-matching UI text}"
+  local deadline=$((SECONDS + timeout))
+  local attempt=0
+  while (( SECONDS < deadline )); do
+    attempt=$((attempt + 1))
+    if dump_ui "$CURRENT_XML" && has_regex "$pattern"; then
+      echo "UI_READY $label after ${attempt} poll(s)"
+      return 0
+    fi
+    sleep 2
+  done
+  dump_ui evidence/states/timeout.xml || true
+  python3 ci/ui_tree.py list evidence/states/timeout.xml --package "$PACKAGE_NAME" > evidence/states/timeout-summary.txt 2>&1 || true
+  cat evidence/states/timeout-summary.txt || true
+  fail "timed out after ${timeout}s waiting for $label"
+}
+
+json_point() {
+  local xml="$1"
+  shift
+  python3 ci/ui_tree.py pick "$xml" "$@"
+}
+
+tap_regex() {
+  local pattern="$1"
+  local label="${2:-$pattern}"
+  dump_ui "$CURRENT_XML"
+  local info x y
+  info="$(json_point "$CURRENT_XML" --regex "$pattern")" || fail "cannot find tappable UI target: $label"
+  x="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["x"])' <<< "$info")"
+  y="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["y"])' <<< "$info")"
+  echo "TAP label=$label point=($x,$y) ui-node=$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["bounds"], repr(d["text"]), repr(d["content_desc"]))' <<< "$info")"
+  adb shell input tap "$x" "$y"
+  sleep 0.5
+}
+
+ensure_visible_regex() {
+  local pattern="$1"
+  local label="$2"
+  local deadline=$((SECONDS + 35))
+  local attempt=0
+  while (( SECONDS < deadline )); do
+    attempt=$((attempt + 1))
+    dump_ui "$CURRENT_XML"
+    if has_regex "$pattern"; then
+      echo "UI_VISIBLE $label after $attempt check(s)"
+      return 0
+    fi
+    local swipe
+    swipe="$(python3 ci/ui_tree.py scroll "$CURRENT_XML" --direction up --package "$PACKAGE_NAME")" || fail "cannot find scrollable UI bounds while looking for $label"
+    local x1 y1 x2 y2
+    x1="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["x1"])' <<< "$swipe")"
+    y1="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["y1"])' <<< "$swipe")"
+    x2="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["x2"])' <<< "$swipe")"
+    y2="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["y2"])' <<< "$swipe")"
+    echo "SCROLL label=$label from=($x1,$y1) to=($x2,$y2) derived-from=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bounds"])' <<< "$swipe")"
+    adb shell input swipe "$x1" "$y1" "$x2" "$y2" 350
+    sleep 0.4
+  done
+  fail "could not reveal $label by scrolling UIAutomator bounds"
+}
+
+tap_root_center() {
+  # A reader canvas/image has no accessibility label. Derive its tap point from the largest
+  # app-owned UI node in the current hierarchy; never use a fixed screen coordinate.
+  dump_ui "$CURRENT_XML"
+  local info x y
+  info="$(python3 ci/ui_tree.py root "$CURRENT_XML" --package "$PACKAGE_NAME")" || fail "cannot derive reader tap point from app UI bounds"
+  x="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["x"])' <<< "$info")"
+  y="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["y"])' <<< "$info")"
+  echo "TAP reader-root-center=($x,$y) derived-from=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bounds"])' <<< "$info")"
+  adb shell input tap "$x" "$y"
+}
+
+assert_reader_healthy() {
+  dump_ui "$CURRENT_XML"
+  if has_regex '(页面加载失败|Page failed to load|无法加载章节页面|Could not load chapter pages|无法从网站读取此章节|The page isn.t loaded yet)'; then
+    python3 ci/ui_tree.py list "$CURRENT_XML" --package "$PACKAGE_NAME" > evidence/reader-error-ui.txt || true
+    fail "the chapter or a page displayed a load error"
+  fi
+  if ! adb shell pidof "$PACKAGE_NAME" >/dev/null 2>&1; then
+    fail "app process died during the reader flow"
+  fi
+}
+
+open_title_and_episode() {
+  echo "OPEN_SOURCE_TITLE $TITLE_URL"
+  adb shell am force-stop "$PACKAGE_NAME" || true
+  adb shell am start -W -n "$PACKAGE_NAME/.MainActivity" -a android.intent.action.VIEW -d "$TITLE_URL"
+  wait_for_regex "$TITLE_HINT" 120 "Baozi title detail"
+  capture "title-detail"
+  wait_for_regex "$READ_REGEX" 45 "title Read button"
+  tap_regex "$READ_REGEX" "title Read button"
+  wait_for_regex "$SETTINGS_REGEX" 120 "comic reader toolbar/settings"
+  sleep 5
+  assert_reader_healthy
+  capture "episode-reader-ready"
+  echo "EPISODE_READER_READY title=$TITLE_HINT"
+}
+
+configure_guided_mode() {
+  local mode_regex="$1"
+  local label="$2"
+  # On the first launch the top reader bar is visible. If it has auto-hidden, one app-bounds
+  # tap reveals it; the click target still comes from the current UI hierarchy.
+  if ! dump_ui "$CURRENT_XML" || ! has_regex "$SETTINGS_REGEX"; then
+    tap_root_center
+    sleep 0.5
+  fi
+  tap_regex "$SETTINGS_REGEX" "reader settings"
+  wait_for_regex '^(阅读模式|Reading mode)$' 30 "reader settings sheet"
+  tap_regex "$mode_regex" "$label mode"
+  ensure_visible_regex "$GUIDED_REGEX" "guided panel switch"
+  tap_regex "$GUIDED_REGEX" "enable guided panels"
+  capture "$label-settings"
+  adb shell input keyevent 4
+  sleep 1
+  wait_for_regex "$SETTINGS_REGEX" 30 "reader toolbar after closing settings"
+  assert_reader_healthy
+  sleep 2
+}
+
+capture_guided_frames() {
+  local mode="$1"
+  local previous=""
+  local name="${mode}-frame-00"
+  sleep 2
+  assert_reader_healthy
+  capture "$name" evidence/frames
+  local frame_size
+  frame_size="$(stat -c '%s' "evidence/frames/$name.png")"
+  if [ "$frame_size" -lt 40000 ]; then
+    fail "reader frame screenshot is too small to contain a loaded comic page ($frame_size bytes): $name"
+  fi
+  previous="$(sha256sum "evidence/frames/$name.png" | awk '{print $1}')"
+  echo "FRAME mode=$mode index=0 file=evidence/frames/$name.png sha256=$previous"
+
+  for ((index = 1; index <= FRAME_COUNT; index++)); do
+    local tag="${mode}-frame-$(printf '%02d' "$index")"
+    tap_root_center
+    sleep 1.25
+    assert_reader_healthy
+    capture "$tag" evidence/frames
+    frame_size="$(stat -c '%s' "evidence/frames/$tag.png")"
+    if [ "$frame_size" -lt 40000 ]; then
+      fail "reader frame screenshot is too small to contain a loaded comic page ($frame_size bytes): $tag"
+    fi
+    local current
+    current="$(sha256sum "evidence/frames/$tag.png" | awk '{print $1}')"
+    if [[ "$current" == "$previous" ]]; then
+      # One extra settled capture distinguishes an 850 ms camera transition from a stalled tap.
+      sleep 1.25
+      capture "$tag" evidence/frames
+      frame_size="$(stat -c '%s' "evidence/frames/$tag.png")"
+      if [ "$frame_size" -lt 40000 ]; then
+        fail "reader frame screenshot is too small to contain a loaded comic page ($frame_size bytes): $tag"
+      fi
+      current="$(sha256sum "evidence/frames/$tag.png" | awk '{print $1}')"
+    fi
+    if [[ "$current" == "$previous" ]]; then
+      fail "guided $mode frame $index did not change after a UI-bounds-derived tap"
+    fi
+    echo "FRAME mode=$mode index=$index file=evidence/frames/$tag.png sha256=$current"
+    previous="$current"
+  done
+}
+
+on_exit() {
+  local status=$?
+  trap - EXIT
+  set +e
+  if command -v adb >/dev/null 2>&1 && adb get-state >/dev/null 2>&1; then
+    capture "final" evidence/states
+    adb logcat -b crash -d -v threadtime > evidence/crash-buffer.txt
+    grep -E 'FATAL EXCEPTION|Fatal signal [0-9]+|ANR in ' evidence/states/final.logcat.txt evidence/crash-buffer.txt > evidence/crash-summary.txt
+    if [ "$status" -eq 0 ] && [ -s evidence/crash-summary.txt ]; then
+      status=1
+      echo "FAIL: crash/ANR found in the final logcat scan"
+    fi
+  fi
+  echo "TEST_EXIT_CODE=$status"
+  exit "$status"
+}
+trap on_exit EXIT
+
+APK_SOURCE="$(find app/build/outputs/apk/manga/release -maxdepth 1 -type f -name '*.apk' -print -quit 2>/dev/null || true)"
+APK_TO_INSTALL="${APK_TO_INSTALL:-}"
+if [ -z "$APK_SOURCE" ] || [ ! -s "$APK_SOURCE" ]; then
+  fail "manga release APK was not produced"
+fi
+if [ -z "$APK_TO_INSTALL" ] || [ ! -s "$APK_TO_INSTALL" ]; then
+  fail "ephemerally signed CI install copy was not produced"
+fi
+{
+  echo "Commit: $(git rev-parse HEAD)"
+  echo "Release source APK: $APK_SOURCE"
+  echo "Release source bytes: $(stat -c '%s' "$APK_SOURCE")"
+  echo "Release source SHA-256: $(sha256sum "$APK_SOURCE" | awk '{print $1}')"
+  echo "Installed test copy: $APK_TO_INSTALL"
+  echo "Installed test copy bytes: $(stat -c '%s' "$APK_TO_INSTALL")"
+  echo "Installed test copy SHA-256: $(sha256sum "$APK_TO_INSTALL" | awk '{print $1}')"
+  echo "Installed copy signature: ephemeral CI-only key; no release secret is used"
+  echo "Package: $PACKAGE_NAME"
+  echo "Emulator API: $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+  echo "Display: $(adb shell wm size | tr -d '\r')"
+  echo "Density: $(adb shell wm density | tr -d '\r')"
+} | tee evidence/metadata.txt
+
+adb wait-for-device
+adb logcat -c
+adb install -r "$APK_TO_INSTALL" | tee evidence/install.txt
+adb shell pm grant "$PACKAGE_NAME" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+adb shell am force-stop "$PACKAGE_NAME" || true
+adb shell pm clear "$PACKAGE_NAME" | tee evidence/pm-clear-first.txt
+
+open_title_and_episode
+configure_guided_mode "$PAGED_REGEX" "paged"
+capture_guided_frames "paged"
+
+# Reset app state so the Webtoon run begins at the same chapter's first page/panel, rather than
+# inheriting the paged run's saved reading anchor or guided cursor.
+adb shell am force-stop "$PACKAGE_NAME"
+adb shell pm clear "$PACKAGE_NAME" | tee evidence/pm-clear-second.txt
+open_title_and_episode
+configure_guided_mode "$WEBTOON_REGEX" "webtoon"
+capture_guided_frames "webtoon"
+
+echo "PASS: Baozi source opened a live chapter; guided panel taps advanced in paged and webtoon modes."
