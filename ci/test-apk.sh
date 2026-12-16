@@ -44,8 +44,8 @@ capture() {
   dump_ui "$dir/$tag.xml"
   python3 ci/ui_tree.py list "$dir/$tag.xml" --package "$PACKAGE_NAME" | tee "$dir/$tag.ui-summary.txt"
   if [[ "$tag" == *-frame-* ]]; then
-    printf 'Filtered logcat: GuidedPanelCamera, PagedImageLoad, PanelSpotlight and all error priorities.\n' > "$dir/$tag.logcat.txt"
-    adb logcat -d -v threadtime -s GuidedPanelCamera:D PagedImageLoad:D PanelSpotlight:D '*:E' >> "$dir/$tag.logcat.txt"
+    printf 'Filtered logcat: GuidedFrame, GuidedPanelCamera, PagedImageLoad, PanelSpotlight and all error priorities.\n' > "$dir/$tag.logcat.txt"
+    adb logcat -d -v threadtime -s GuidedFrame:D GuidedPanelCamera:D PagedImageLoad:D PanelSpotlight:D '*:E' >> "$dir/$tag.logcat.txt"
   else
     adb logcat -d -v threadtime > "$dir/$tag.logcat.txt"
   fi
@@ -78,6 +78,10 @@ has_regex() {
   local pattern="$1"
   local xml="${2:-$CURRENT_XML}"
   python3 ci/ui_tree.py has "$xml" --regex "$pattern"
+}
+
+control_is_true() {
+  python3 -c 'import json,sys; d=json.load(sys.stdin); print("true" if any(d.get(k) == "true" for k in ("checked", "selected")) else "false")' <<< "$1"
 }
 
 UPDATE_DISMISSALS=0
@@ -236,27 +240,34 @@ assert_reader_healthy() {
 assert_guided_panel_centered() {
   local mode="$1"
   local tag="$2"
-  python3 - "$mode" "evidence/frames/$tag.logcat.txt" <<'PY' || fail "guided $mode aperture was not centered in $tag"
+  python3 - "$mode" "$tag" "evidence/frames/$tag.logcat.txt" <<'PY' || fail "guided $mode aperture was not centered in $tag"
 import re
 import sys
 
-mode, path = sys.argv[1:]
+mode, tag, path = sys.argv[1:]
 lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+markers = [i for i, line in enumerate(lines) if " D GuidedFrame: " in line and f"frame={tag}" in line]
+if not markers:
+    raise SystemExit(f"missing frame-start marker for {tag}")
+frame_lines = lines[markers[-1] + 1:]
 if mode == "paged":
-    candidates = [line for line in lines if " D PanelSpotlight: " in line]
+    camera_moves = [line for line in frame_lines if " D GuidedPanelCamera: mode=paged " in line]
+    if not camera_moves:
+        print(f"GUIDED_CENTER_SKIPPED mode={mode} page-turn frame has no panel target")
+        sys.exit(0)
+    candidates = [line for line in frame_lines if " D PanelSpotlight: " in line]
     pattern = re.compile(
         r"cut=Rect\.fromLTRB\(\s*([-+0-9.eE]+),\s*([-+0-9.eE]+),\s*([-+0-9.eE]+),\s*([-+0-9.eE]+)\)"
         r".*?viewport=Size\(\s*([-+0-9.eE]+),\s*([-+0-9.eE]+)\)"
     )
 else:
-    candidates = [line for line in lines if " D GuidedPanelCamera: mode=webtoon " in line]
+    candidates = [line for line in frame_lines if " D GuidedPanelCamera: mode=webtoon " in line]
     pattern = re.compile(
         r"screen=CameraRect\(left=([-+0-9.eE]+), top=([-+0-9.eE]+), right=([-+0-9.eE]+), bottom=([-+0-9.eE]+)\)"
         r" viewport=([-+0-9.eE]+)x([-+0-9.eE]+)"
     )
 if not candidates:
-    print(f"GUIDED_CENTER_SKIPPED mode={mode} no selected-panel camera move in this frame")
-    sys.exit(0)
+    raise SystemExit(f"frame {tag} logged a selected panel target but no camera geometry")
 match = pattern.search(candidates[-1])
 if not match:
     raise SystemExit(f"could not parse latest {mode} guided-camera geometry: {candidates[-1]}")
@@ -278,6 +289,9 @@ wait_for_baozi_popular_title() {
   local title=""
   for ((poll = 1; poll <= 60; poll++)); do
     if dump_ui "$CURRENT_XML"; then
+      if dismiss_optional_update_if_visible; then
+        continue
+      fi
       title="$(python3 - "$CURRENT_XML" <<'PY' 2>/dev/null || true
 import re
 import sys
@@ -324,7 +338,7 @@ open_baozi_popular_cover() {
   dump_ui "$CURRENT_XML"
   local source_info source_selected
   source_info="$(python3 ci/ui_tree.py control "$CURRENT_XML" --regex '包子漫画')" || fail "cannot read selected state for Baozi source"
-  source_selected="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("checked") or d.get("selected"))' <<< "$source_info")"
+  source_selected="$(control_is_true "$source_info")"
   [[ "$source_selected" == "true" ]] || fail "Baozi was not selected as the active source ($source_info)"
   adb shell input keyevent 4
   tap_regex '(发现|Catalog|Каталог)' "open the source catalog"
@@ -366,7 +380,7 @@ configure_guided_mode() {
   dump_ui "$CURRENT_XML"
   local mode_info mode_selected
   mode_info="$(python3 ci/ui_tree.py control "$CURRENT_XML" --regex "$mode_regex")" || fail "cannot read selected state for $label mode"
-  mode_selected="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("checked") or d.get("selected"))' <<< "$mode_info")"
+  mode_selected="$(control_is_true "$mode_info")"
   if [[ "$mode_selected" != "true" ]]; then
     fail "$label mode did not expose selected=true after its selector was tapped (selected=$mode_selected)"
   fi
@@ -375,12 +389,12 @@ configure_guided_mode() {
     ensure_visible_regex "$TAP_ZONES_REGEX" "paged tap-zone switch"
     local zones_info zones_checked
     zones_info="$(python3 ci/ui_tree.py control "$CURRENT_XML" --regex "$TAP_ZONES_REGEX")" || fail "cannot read paged tap-zone switch state"
-    zones_checked="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("checked") or d.get("selected"))' <<< "$zones_info")"
+    zones_checked="$(control_is_true "$zones_info")"
     if [[ "$zones_checked" == "false" ]]; then
       tap_regex "$TAP_ZONES_REGEX" "enable edge tap zones for paging"
       dump_ui "$CURRENT_XML"
       zones_info="$(python3 ci/ui_tree.py control "$CURRENT_XML" --regex "$TAP_ZONES_REGEX")" || fail "cannot re-read paged tap-zone switch"
-      zones_checked="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("checked") or d.get("selected"))' <<< "$zones_info")"
+      zones_checked="$(control_is_true "$zones_info")"
     fi
     [[ "$zones_checked" == "true" ]] || fail "paged edge tap zones must be enabled for this forward-tap test (checked=$zones_checked)"
     PAGED_TAP_ZONES=1
@@ -392,7 +406,7 @@ configure_guided_mode() {
   dump_ui "$CURRENT_XML"
   local guided_info guided_checked
   guided_info="$(python3 ci/ui_tree.py control "$CURRENT_XML" --regex "$GUIDED_REGEX")" || fail "cannot read guided panel switch state after tapping it"
-  guided_checked="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("checked") or d.get("selected"))' <<< "$guided_info")"
+  guided_checked="$(control_is_true "$guided_info")"
   [[ "$guided_checked" == "true" ]] || fail "$label guided panel mode did not become selected after tapping it (selected=$guided_checked)"
   echo "GUIDED_MODE_SELECTED mode=$label control=$guided_info"
   capture "$label-settings"
@@ -420,6 +434,8 @@ capture_guided_frames() {
 
   for ((index = 1; index <= FRAME_COUNT; index++)); do
     local tag="${mode}-frame-$(printf '%02d' "$index")"
+    echo "FRAME_START tag=$tag"
+    adb shell log -p d -t GuidedFrame "frame=$tag"
     tap_guided_step "$mode"
     assert_reader_healthy
     capture "$tag" evidence/frames

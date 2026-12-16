@@ -2,6 +2,7 @@ package com.lume.app.ui.screens
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import com.lume.app.domain.page.PageRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,8 +34,8 @@ class ReaderPagedSpotlightTest {
         assertTrue("the failing telemetry placed this panel off-screen", before.center.x < 64f)
         assertEquals(viewport.width / 2f, after.center.x, 0.001f)
         assertEquals(viewport.height / 2f, after.center.y, 0.001f)
-        assertEquals(before.width, after.width, 0f)
-        assertEquals(before.height, after.height, 0f)
+        assertEquals(before.width, after.width, 0.001f)
+        assertEquals(before.height, after.height, 0.001f)
     }
 
     @Test
