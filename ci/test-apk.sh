@@ -11,7 +11,6 @@ exec > >(tee -a evidence/test-runner.log) 2>&1
 PACKAGE_NAME="com.lume.app"
 TITLE_URL="https://www.webmota.com/comic/yirenzhixia-dongmantang"
 TITLE_HINT="一人之下"
-POPULAR_TITLE_HINT="(劍尊歸來|剑尊归来)"
 GUIDED_REGEX='^(引导式分镜阅读|Guided panel view)$'
 SETTINGS_REGEX='^(设置|Settings)$'
 READ_REGEX='^(阅读|Read)$'
@@ -234,6 +233,43 @@ assert_reader_healthy() {
   fi
 }
 
+wait_for_baozi_popular_title() {
+  local title=""
+  for ((poll = 1; poll <= 60; poll++)); do
+    if dump_ui "$CURRENT_XML"; then
+      title="$(python3 - "$CURRENT_XML" <<'PY' 2>/dev/null || true
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+root = ET.parse(sys.argv[1]).getroot()
+pattern = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+titles = []
+for node in root.iter("node"):
+    text = (node.get("text") or "").strip()
+    match = pattern.fullmatch(node.get("bounds", ""))
+    if not text or not match or node.get("visible-to-user", "true") == "false":
+        continue
+    left, top, right, bottom = map(int, match.groups())
+    # The catalog's visible title labels are inside its scroll viewport, right of the cover.
+    if left >= 64 and top >= 140 and bottom <= 582 and right <= 320:
+        titles.append((top, left, text))
+if titles:
+    print(min(titles)[2])
+PY
+)"
+      if [[ -n "$title" ]]; then
+        echo "UI_READY Baozi popular title '$title' after $poll poll(s)" >&2
+        printf '%s' "$title"
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  python3 ci/ui_tree.py list "$CURRENT_XML" --package "$PACKAGE_NAME" > evidence/baozi-popular-timeout-ui.txt || true
+  fail "timed out after 120s waiting for a visible Baozi popular title"
+}
+
 open_baozi_popular_cover() {
   echo "OPEN_BAOZI_POPULAR_AND_CAPTURE_COVER"
   adb shell am force-stop "$PACKAGE_NAME" || true
@@ -251,11 +287,12 @@ open_baozi_popular_cover() {
   [[ "$source_selected" == "true" ]] || fail "Baozi was not selected as the active source ($source_info)"
   adb shell input keyevent 4
   tap_regex '(发现|Catalog|Каталог)' "open the source catalog"
-  wait_for_regex "$POPULAR_TITLE_HINT" 120 "Baozi popular title with a live cover"
+  local popular_title
+  popular_title="$(wait_for_baozi_popular_title)"
   sleep 5
   assert_reader_healthy
   capture "baozi-popular-cover"
-  echo "BAOZI_POPULAR_COVER_CAPTURED source=包子漫画 title=劍尊歸來"
+  echo "BAOZI_POPULAR_COVER_CAPTURED source=包子漫画 title=$popular_title"
 }
 
 open_title_and_episode() {
