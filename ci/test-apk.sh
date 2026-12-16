@@ -20,7 +20,7 @@ PAGED_REGEX='^(从右向左|RTL)$'
 TAP_ZONES_REGEX='^(点按左右边缘翻页|Tap left / right edge to turn pages)$'
 PAGED_READING_RTL=0
 PAGED_TAP_ZONES=0
-FRAME_COUNT="${FRAME_COUNT:-6}"
+FRAME_COUNT="${FRAME_COUNT:-16}"
 CURRENT_XML="evidence/current-ui.xml"
 APK=""
 
@@ -44,7 +44,12 @@ capture() {
   adb exec-out screencap -p > "$dir/$tag.png"
   dump_ui "$dir/$tag.xml"
   python3 ci/ui_tree.py list "$dir/$tag.xml" --package "$PACKAGE_NAME" | tee "$dir/$tag.ui-summary.txt"
-  adb logcat -d -v threadtime > "$dir/$tag.logcat.txt"
+  if [[ "$tag" == *-frame-* ]]; then
+    printf 'Filtered logcat: GuidedPanelCamera, PagedImageLoad, PanelSpotlight and all error priorities.\n' > "$dir/$tag.logcat.txt"
+    adb logcat -d -v threadtime -s GuidedPanelCamera:D PagedImageLoad:D PanelSpotlight:D '*:E' >> "$dir/$tag.logcat.txt"
+  else
+    adb logcat -d -v threadtime > "$dir/$tag.logcat.txt"
+  fi
   test -s "$dir/$tag.png"
   test -s "$dir/$tag.xml"
   test -s "$dir/$tag.ui-summary.txt"
@@ -306,11 +311,16 @@ configure_guided_mode() {
   fi
   ensure_visible_regex "$GUIDED_REGEX" "guided panel switch"
   tap_regex "$GUIDED_REGEX" "enable guided panels"
+  dump_ui "$CURRENT_XML"
+  local guided_info guided_checked
+  guided_info="$(python3 ci/ui_tree.py control "$CURRENT_XML" --regex "$GUIDED_REGEX")" || fail "cannot read guided panel switch state after tapping it"
+  guided_checked="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("checked") or d.get("selected"))' <<< "$guided_info")"
+  [[ "$guided_checked" == "true" ]] || fail "$label guided panel mode did not become selected after tapping it (selected=$guided_checked)"
+  echo "GUIDED_MODE_SELECTED mode=$label control=$guided_info"
   capture "$label-settings"
   adb shell input keyevent 4
   sleep 1
   wait_for_regex "$SETTINGS_REGEX" 30 "reader toolbar after closing settings"
-  wait_for_regex '^(Guided panel view on|引导式分镜阅读已开启|Чтение по кадрам включено)$' 20 "guided panel mode confirmation"
   assert_reader_healthy
   sleep 2
 }

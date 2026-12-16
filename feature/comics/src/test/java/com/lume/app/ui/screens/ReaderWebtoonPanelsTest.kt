@@ -1,6 +1,7 @@
 package com.lume.app.ui.screens
 
 import com.lume.app.domain.page.PageRect
+import com.lume.app.domain.page.PanelOrder
 import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -19,6 +20,48 @@ class ReaderWebtoonPanelsTest {
         assertEquals(32f, viewportRect.top, 0f)
         assertEquals(352f, viewportRect.right, 0f)
         assertEquals(320f, viewportRect.bottom, 0f)
+    }
+
+    @Test
+    fun widePanelsBecomeOverlappingViewportShapedStopsInReadingOrder() {
+        val panel = PageRect(0.04f, 0.1f, 0.96f, 0.5f)
+        val rtl = guidedPanelStops(
+            panels = listOf(panel),
+            pageAspect = 400f / 635f,
+            viewportWidthPx = 320f,
+            viewportHeightPx = 640f,
+            order = PanelOrder.RightToLeft,
+        )
+        assertTrue("a wide panel must be split into camera-sized stops", rtl.size > 1)
+        assertEquals(panel.right, rtl.first().right, 0.0001f)
+        assertEquals(panel.left, rtl.last().left, 0.0001f)
+        rtl.forEach { stop ->
+            assertEquals(panel.top, stop.top, 0f)
+            assertEquals(panel.bottom, stop.bottom, 0f)
+            assertTrue(stop.left >= panel.left && stop.right <= panel.right)
+            val aspect = (stop.width * (400f / 635f)) / stop.height
+            assertEquals(0.98f * (320f / 640f), aspect, 0.002f)
+        }
+        assertTrue("adjacent stops overlap so artwork/text isn't skipped", rtl.zipWithNext().all { (a, b) -> b.right > a.left })
+
+        val ltr = guidedPanelStops(
+            panels = listOf(panel),
+            pageAspect = 400f / 635f,
+            viewportWidthPx = 320f,
+            viewportHeightPx = 640f,
+            order = PanelOrder.LeftToRight,
+        )
+        assertEquals(panel.left, ltr.first().left, 0.0001f)
+        assertEquals(panel.right, ltr.last().right, 0.0001f)
+    }
+
+    @Test
+    fun normalWidthPanelsRemainOneStop() {
+        val panel = PageRect(0.1f, 0.1f, 0.9f, 0.9f)
+        assertEquals(
+            listOf(panel),
+            guidedPanelStops(listOf(panel), 0.5f, 320f, 640f, PanelOrder.RightToLeft),
+        )
     }
 
     @Test

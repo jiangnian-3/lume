@@ -1,6 +1,7 @@
 package com.lume.app.ui.screens
 
 import com.lume.app.domain.page.PageRect
+import com.lume.app.domain.page.PanelOrder
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -118,6 +119,66 @@ internal fun webtoonPanelSequence(
             listOf(panel)
         }
     }.sortedWith(compareBy<PageRect> { it.top }.thenBy { it.left })
+}
+
+
+/**
+ * Split an unusually wide panel into overlapping, viewport-shaped camera stops.
+ *
+ * A landscape panel on a portrait display cannot be both shown whole and fill the screen height.
+ * Containing it leaves most of the viewport empty; cropping it to fit loses the sides. These
+ * horizontal slices instead visit the whole panel in reading order, with overlap at each boundary.
+ */
+internal fun guidedPanelStops(
+    panels: List<PageRect>,
+    pageAspect: Float,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+    order: PanelOrder,
+    overlap: Float = GUIDED_PANEL_SLICE_OVERLAP,
+): List<PageRect> {
+    val viewportAspect = viewportWidthPx / viewportHeightPx
+    if (!pageAspect.isFinite() || pageAspect <= 0f ||
+        !viewportWidthPx.isFinite() || viewportWidthPx <= 0f ||
+        !viewportHeightPx.isFinite() || viewportHeightPx <= 0f ||
+        !viewportAspect.isFinite() || viewportAspect <= 0f
+    ) return panels
+    val result = ArrayList<PageRect>()
+    for (panel in panels) {
+        if (!panel.left.isFinite() || !panel.top.isFinite() || !panel.right.isFinite() || !panel.bottom.isFinite() ||
+            panel.width <= 0f || panel.height <= 0f
+        ) continue
+        val panelAspect = pageAspect * panel.width / panel.height
+        if (panelAspect <= viewportAspect * GUIDED_PANEL_SPLIT_ASPECT_THRESHOLD) {
+            result += panel
+            continue
+        }
+        val sliceWidth = panel.height * viewportAspect * GUIDED_PANEL_FILL / pageAspect
+        if (!sliceWidth.isFinite() || sliceWidth <= 0f || sliceWidth >= panel.width) {
+            result += panel
+            continue
+        }
+        val stride = sliceWidth * (1f - overlap.coerceIn(0.05f, 0.4f))
+        val starts = ArrayList<Float>()
+        if (order == PanelOrder.RightToLeft) {
+            var left = panel.right - sliceWidth
+            while (true) {
+                starts += left
+                if (left <= panel.left + 0.0001f) break
+                left = max(panel.left, left - stride)
+            }
+        } else {
+            var left = panel.left
+            val lastLeft = panel.right - sliceWidth
+            while (true) {
+                starts += left
+                if (left >= lastLeft - 0.0001f) break
+                left = min(lastLeft, left + stride)
+            }
+        }
+        result += starts.map { left -> PageRect(left, panel.top, min(panel.right, left + sliceWidth), panel.bottom) }
+    }
+    return result
 }
 
 /** Return the next page item in strip order, skipping chapter dividers; null at either edge. */
@@ -272,6 +333,8 @@ private const val PANEL_EDGE_TOLERANCE = 0.02f
 private const val WEBTOON_FULL_WIDTH_FRACTION = 0.92f
 /** Leave only a small frame around the selected panel; the mask supplies the hard edge. */
 private const val GUIDED_PANEL_FILL = 0.98f
+private const val GUIDED_PANEL_SLICE_OVERLAP = 0.18f
+private const val GUIDED_PANEL_SPLIT_ASPECT_THRESHOLD = 1.12f
 internal const val GUIDED_PANEL_MIN_SCALE = 0.25f
 internal const val GUIDED_PANEL_MAX_SCALE = 12f
 internal const val GUIDED_PANEL_MAX_OVERSCAN = 1.12f

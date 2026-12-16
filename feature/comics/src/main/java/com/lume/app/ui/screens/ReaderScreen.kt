@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import com.lume.app.domain.page.PageRect
+import com.lume.app.domain.page.PanelOrder
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -47,6 +48,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import android.os.Build
+import android.util.Log
+import com.lume.app.data.prefs.ReaderSettings
 import com.lume.app.data.library.ReadingLists
 import com.lume.app.ui.components.shareFile
 import kotlinx.coroutines.CancellationException
@@ -687,7 +690,15 @@ private fun WebtoonReader(
         val pageHeight = measuredHeight ?: aspect?.takeIf { it > 0f }?.let { itemWidth / it }
             ?: viewportHeight.toFloat().coerceAtLeast(1f)
         val detected = layout?.let { preferredWebtoonPanels(it.panelsLeftToRight, it.bands) }.orEmpty()
-        return webtoonPanelSequence(detected, pageHeight, viewportHeight.toFloat())
+        val verticalStops = webtoonPanelSequence(detected, pageHeight, viewportHeight.toFloat())
+        val readingOrder = if (vm.settings.panelOrder == ReaderSettings.PANELS_LTR) PanelOrder.LeftToRight else PanelOrder.RightToLeft
+        return guidedPanelStops(
+            panels = verticalStops,
+            pageAspect = aspect ?: itemWidth / pageHeight,
+            viewportWidthPx = itemWidth,
+            viewportHeightPx = viewportHeight.toFloat(),
+            order = readingOrder,
+        )
     }
 
     suspend fun showGuidedPanel(index: Int, panelIndex: Int, animate: Boolean): Boolean {
@@ -729,6 +740,10 @@ private fun WebtoonReader(
             viewportHeightPx = viewportH.toFloat(),
         )
         guidedMaskSource = cameraTarget.sourceFrame
+        Log.d(
+            "GuidedPanelCamera",
+            "mode=webtoon page=$index stop=${actualPanelIndex + 1}/${panels.size} panel=$panel scale=${cameraTarget.scale} source=${cameraTarget.sourceFrame} screen=${cameraTarget.panelOnScreen} viewport=${viewportW}x${viewportH}",
+        )
         camera.animateCameraTo(
             targetScale = cameraTarget.scale,
             targetOffset = Offset(cameraTarget.offset.x, cameraTarget.offset.y),

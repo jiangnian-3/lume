@@ -1,5 +1,6 @@
 package com.lume.app.ui.screens
 
+import android.util.Log
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -281,16 +282,33 @@ private suspend fun stepPanel(
     if (item.part != PagePart.Whole || zoom == null) return false
     // Panel order is the reader's choice, apart from the page-turn direction.
     val order = if (vm.settings.panelOrder == ReaderSettings.PANELS_LTR) PanelOrder.LeftToRight else PanelOrder.RightToLeft
-    val panels = analyzer.cached(item.page.imageUrl)?.panels(order).orEmpty()
-    // One panel (or none found yet): the page is its own panel.
+    val layout = analyzer.cached(item.page.imageUrl) ?: return false
+    val panels = layout.panels(order)
     if (panels.size <= 1) return false
+    val viewport = zoom.coordinateSystem.viewportSize
+    val content = zoom.contentTransformation.contentSize
+    val stops = guidedPanelStops(
+        panels = panels,
+        pageAspect = layout.aspect,
+        viewportWidthPx = viewport.width,
+        viewportHeightPx = viewport.height,
+        order = order,
+    )
+    // One stop (or no measured split): the page is its own panel.
+    if (stops.size <= 1) return false
     val current = steps[key]?.panel ?: -1
     val next = current + delta
     return when {
-        next in panels.indices -> {
-            // Page not measured yet: turn the page rather than step through panels unseen.
-            val move = zoom.panelMove(panels[next]) ?: return false
-            steps[key] = PanelStep(next, panels[next])
+        next in stops.indices -> {
+            // The target is already expressed in this page's normalized coordinate space.
+            val panel = stops[next]
+            val move = zoom.panelMove(panel) ?: return false
+            steps[key] = PanelStep(next, panel)
+            Log.d(
+                "GuidedPanelCamera",
+                "mode=paged page=$index stop=${next + 1}/${stops.size} panel=$panel scale=${move.first} content=$content viewport=$viewport",
+            )
+            // MoveToCenter asks Telephoto to pan even if the target scale is unchanged.
             if (animate) zoom.zoomTo(move.first, move.second) else zoom.zoomTo(move.first, move.second, animationSpec = snap())
             true
         }
