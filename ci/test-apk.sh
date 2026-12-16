@@ -30,10 +30,21 @@ fail() {
 
 dump_ui() {
   local destination="${1:-$CURRENT_XML}"
+  local temporary="${destination}.tmp"
+  local attempt
   mkdir -p "$(dirname "$destination")"
-  adb shell uiautomator dump /sdcard/lume-window.xml >/dev/null 2>&1 || return 1
-  adb pull /sdcard/lume-window.xml "$destination" >/dev/null 2>&1 || return 1
-  test -s "$destination"
+  for attempt in 1 2 3; do
+    rm -f "$temporary"
+    if adb shell uiautomator dump /sdcard/lume-window.xml >/dev/null 2>&1 &&
+       adb pull /sdcard/lume-window.xml "$temporary" >/dev/null 2>&1 &&
+       test -s "$temporary"; then
+      mv -f "$temporary" "$destination"
+      return 0
+    fi
+    sleep 0.25
+  done
+  rm -f "$temporary"
+  return 1
 }
 
 capture() {
@@ -41,7 +52,7 @@ capture() {
   local dir="${2:-evidence/states}"
   mkdir -p "$dir"
   adb exec-out screencap -p > "$dir/$tag.png"
-  dump_ui "$dir/$tag.xml"
+  dump_ui "$dir/$tag.xml" || fail "could not capture a fresh UI hierarchy for $tag"
   python3 ci/ui_tree.py list "$dir/$tag.xml" --package "$PACKAGE_NAME" | tee "$dir/$tag.ui-summary.txt"
   if [[ "$tag" == *-frame-* ]]; then
     printf 'Filtered logcat: GuidedFrame, GuidedPanelCamera, PagedImageLoad, PanelSpotlight and all error priorities.\n' > "$dir/$tag.logcat.txt"
@@ -227,7 +238,7 @@ tap_guided_step() {
 }
 
 assert_reader_healthy() {
-  dump_ui "$CURRENT_XML"
+  dump_ui "$CURRENT_XML" || fail "could not read a fresh UI hierarchy after the reader action"
   if has_regex '(页面加载失败|Page failed to load|无法加载章节页面|Could not load chapter pages|无法从网站读取此章节|The page isn.t loaded yet)'; then
     python3 ci/ui_tree.py list "$CURRENT_XML" --package "$PACKAGE_NAME" > evidence/reader-error-ui.txt || true
     fail "the chapter or a page displayed a load error"
@@ -435,7 +446,8 @@ capture_guided_frames() {
   for ((index = 1; index <= FRAME_COUNT; index++)); do
     local tag="${mode}-frame-$(printf '%02d' "$index")"
     echo "FRAME_START tag=$tag"
-    adb shell log -p d -t GuidedFrame "frame=$tag"
+    adb logcat -c || fail "could not clear logcat before $tag"
+    adb shell log -p d -t GuidedFrame "frame=$tag" || fail "could not mark the start of $tag evidence"
     tap_guided_step "$mode"
     assert_reader_healthy
     capture "$tag" evidence/frames
