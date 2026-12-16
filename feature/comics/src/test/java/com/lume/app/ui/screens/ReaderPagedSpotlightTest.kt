@@ -16,7 +16,7 @@ class ReaderPagedSpotlightTest {
 
         assertEquals(4, scrim.size)
         assertEquals(
-            viewport.width * viewport.height - cut.width * cut.height,
+            (viewport.width * viewport.height - cut.width * cut.height).toDouble(),
             scrim.sumOf { (it.width * it.height).toDouble() },
             0.01,
         )
