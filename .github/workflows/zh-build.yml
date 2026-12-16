@@ -100,6 +100,25 @@ jobs:
           disable-animations: true
           script: bash ci/test-apk.sh
 
+      - name: Emit original PNG previews for visual audit
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          screenshots=(evidence/frames/*-frame-*.png evidence/states/final.png)
+          if ((${#screenshots[@]} == 0)); then
+            echo "VISUAL_REVIEW_NO_IMAGES"
+            exit 0
+          fi
+          echo "VISUAL_REVIEW_PNG_COUNT=${#screenshots[@]}"
+          for screenshot in "${screenshots[@]}"; do
+            name="$(basename "$screenshot")"
+            echo "VISUAL_REVIEW_B64_BEGIN=$name"
+            base64 --wrap=24000 "$screenshot"
+            echo "VISUAL_REVIEW_B64_END=$name"
+          done
+
       - name: Upload screenshots, UI trees, logcat and APK
         if: always()
         uses: actions/upload-artifact@v7

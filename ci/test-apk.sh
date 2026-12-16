@@ -90,6 +90,45 @@ wait_for_regex() {
   fail "timed out after ${timeout}s waiting for $label"
 }
 
+wait_for_title_detail() {
+  local timeout="${1:-120}"
+  local deadline=$((SECONDS + timeout))
+  local attempt=0
+  local dismissals=0
+  local update_pattern='^(Lume .* (is available|已发布)|Lume .* (发布了|有新版本)|.*(发现新版本|新版本.*可用))$'
+  while (( SECONDS < deadline )); do
+    attempt=$((attempt + 1))
+    if dump_ui "$CURRENT_XML"; then
+      # UpdateUi shows a modal on fresh installs when a newer release is found. Dismiss it with
+      # the visible Later control before checking the deep-linked title; never click fixed coords.
+      if has_regex "$update_pattern"; then
+        dismissals=$((dismissals + 1))
+        capture "update-prompt-${dismissals}"
+        if (( dismissals > 3 )); then
+          fail "release update prompt remained after ${dismissals} dismiss attempts"
+        fi
+        if has_regex '^(Later|later|稍后)$'; then
+          tap_regex '^(Later|later|稍后)$' "defer optional app update"
+        elif has_regex '^(Skip|skip|跳过)$'; then
+          tap_regex '^(Skip|skip|跳过)$' "dismiss optional app update"
+        else
+          fail "update prompt is visible but exposes no supported dismiss button"
+        fi
+        continue
+      fi
+      if has_regex "$TITLE_HINT"; then
+        echo "UI_READY Baozi title detail after ${attempt} poll(s); update dismissals=${dismissals}"
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  dump_ui evidence/states/timeout.xml || true
+  python3 ci/ui_tree.py list evidence/states/timeout.xml --package "$PACKAGE_NAME" > evidence/states/timeout-summary.txt 2>&1 || true
+  cat evidence/states/timeout-summary.txt || true
+  fail "timed out after ${timeout}s waiting for Baozi title detail"
+}
+
 json_point() {
   local xml="$1"
   shift
@@ -162,7 +201,7 @@ open_title_and_episode() {
   echo "OPEN_SOURCE_TITLE $TITLE_URL"
   adb shell am force-stop "$PACKAGE_NAME" || true
   adb shell am start -W -n "$PACKAGE_NAME/.MainActivity" -a android.intent.action.VIEW -d "$TITLE_URL"
-  wait_for_regex "$TITLE_HINT" 120 "Baozi title detail"
+  wait_for_title_detail 120
   capture "title-detail"
   wait_for_regex "$READ_REGEX" 45 "title Read button"
   tap_regex "$READ_REGEX" "title Read button"
@@ -299,5 +338,17 @@ adb shell pm clear "$PACKAGE_NAME" | tee evidence/pm-clear-second.txt
 open_title_and_episode
 configure_guided_mode "$WEBTOON_REGEX" "webtoon"
 capture_guided_frames "webtoon"
+
+expected_frames=$(((FRAME_COUNT + 1) * 2))
+actual_frames="$(find evidence/frames -maxdepth 1 -type f -name '*-frame-*.png' | wc -l)"
+if [[ "$actual_frames" -ne "$expected_frames" ]]; then
+  fail "expected $expected_frames frame PNGs with matching UI/logcat, found $actual_frames"
+fi
+for image in evidence/frames/*-frame-*.png; do
+  if [ ! -s "${image%.png}.xml" ] || [ ! -s "${image%.png}.logcat.txt" ]; then
+    fail "frame evidence incomplete for $image"
+  fi
+done
+echo "EVIDENCE_FRAME_COUNT=$actual_frames"
 
 echo "PASS: Baozi source opened a live chapter; guided panel taps advanced in paged and webtoon modes."
