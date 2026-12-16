@@ -112,6 +112,13 @@ def main() -> int:
     selector.add_argument("--regex")
     pick.add_argument("--exact", action="store_true")
 
+    control = sub.add_parser("control", help="resolve the checkable/clickable ancestor for a semantic label")
+    control.add_argument("xml")
+    selector = control.add_mutually_exclusive_group(required=True)
+    selector.add_argument("--text")
+    selector.add_argument("--regex")
+    control.add_argument("--exact", action="store_true")
+
     root_cmd = sub.add_parser("root", help="return center of the largest app-owned UI node")
     root_cmd.add_argument("xml")
     root_cmd.add_argument("--package", default="com.lume.app")
@@ -127,13 +134,37 @@ def main() -> int:
 
     args = parser.parse_args()
     try:
-        _, nodes = tree(args.xml)
+        root, nodes = tree(args.xml)
         if args.command == "has":
             found = matching(nodes, text=args.text, pattern=args.regex, mode="exact" if args.exact else "contains")
             return 0 if found else 1
-        if args.command == "pick":
+        if args.command in ("pick", "control"):
             candidates = matching(nodes, text=args.text, pattern=args.regex, mode="exact" if args.exact else "contains")
-            print(json.dumps(describe(pick_node(candidates)), ensure_ascii=False))
+            if args.command == "pick":
+                print(json.dumps(describe(pick_node(candidates)), ensure_ascii=False))
+                return 0
+
+            parents = {child: parent for parent in root.iter() for child in parent}
+            controls: list[ET.Element] = []
+            for candidate in candidates:
+                ancestor = candidate
+                while ancestor in parents:
+                    ancestor = parents[ancestor]
+                    if ancestor.get("checkable", "false") == "true" or ancestor.get("clickable", "false") == "true":
+                        controls.append(ancestor)
+                        break
+            if not controls:
+                raise LookupError("matching label has no checkable/clickable semantic ancestor")
+            selected = max(
+                controls,
+                key=lambda node: (
+                    node.get("checked") == "true" or node.get("selected") == "true",
+                    node.get("checkable", "false") == "true",
+                    node.get("clickable", "false") == "true",
+                    area(node),
+                ),
+            )
+            print(json.dumps(describe(selected), ensure_ascii=False))
             return 0
         if args.command == "root":
             candidates = [n for n in visible_nodes(nodes) if n.get("package") == args.package]

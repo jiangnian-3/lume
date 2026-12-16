@@ -257,8 +257,8 @@ configure_guided_mode() {
   tap_regex "$mode_regex" "$label mode"
   dump_ui "$CURRENT_XML"
   local mode_info mode_selected
-  mode_info="$(json_point "$CURRENT_XML" --regex "$mode_regex")" || fail "cannot read selected state for $label mode"
-  mode_selected="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("selected"))' <<< "$mode_info")"
+  mode_info="$(python3 ci/ui_tree.py control "$CURRENT_XML" --regex "$mode_regex")" || fail "cannot read selected state for $label mode"
+  mode_selected="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("checked") or d.get("selected"))' <<< "$mode_info")"
   if [[ "$mode_selected" != "true" ]]; then
     fail "$label mode did not expose selected=true after its selector was tapped (selected=$mode_selected)"
   fi
@@ -266,13 +266,13 @@ configure_guided_mode() {
     if [[ "$mode_regex" == "$PAGED_REGEX" ]]; then PAGED_READING_RTL=1; else PAGED_READING_RTL=0; fi
     ensure_visible_regex "$TAP_ZONES_REGEX" "paged tap-zone switch"
     local zones_info zones_checked
-    zones_info="$(json_point "$CURRENT_XML" --regex "$TAP_ZONES_REGEX")" || fail "cannot read paged tap-zone switch state"
-    zones_checked="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("checked"))' <<< "$zones_info")"
+    zones_info="$(python3 ci/ui_tree.py control "$CURRENT_XML" --regex "$TAP_ZONES_REGEX")" || fail "cannot read paged tap-zone switch state"
+    zones_checked="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("checked") or d.get("selected"))' <<< "$zones_info")"
     if [[ "$zones_checked" == "false" ]]; then
       tap_regex "$TAP_ZONES_REGEX" "enable edge tap zones for paging"
       dump_ui "$CURRENT_XML"
-      zones_info="$(json_point "$CURRENT_XML" --regex "$TAP_ZONES_REGEX")" || fail "cannot re-read paged tap-zone switch"
-      zones_checked="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("checked"))' <<< "$zones_info")"
+      zones_info="$(python3 ci/ui_tree.py control "$CURRENT_XML" --regex "$TAP_ZONES_REGEX")" || fail "cannot re-read paged tap-zone switch"
+      zones_checked="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("checked") or d.get("selected"))' <<< "$zones_info")"
     fi
     [[ "$zones_checked" == "true" ]] || fail "paged edge tap zones must be enabled for this forward-tap test (checked=$zones_checked)"
     PAGED_TAP_ZONES=1
