@@ -43,7 +43,7 @@ import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.spatial.CoordinateSpace
 import me.saket.telephoto.zoomable.spatial.SpatialOffset
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.math.min
+import kotlin.math.max
 
 // The paged modes (left to right, right to left): one page, half a wide page or a two-page
 // spread per screen, cropped borders, and guided panel view.
@@ -63,9 +63,6 @@ private suspend inline fun interruptible(block: () -> Unit) {
         currentCoroutineContext().ensureActive()
     }
 }
-
-/** A panel fills this much of the screen, leaving a margin around it. */
-private const val PANEL_FILL = 0.94f
 
 @Composable
 internal fun PagedReader(
@@ -309,7 +306,7 @@ private suspend fun stepPanel(
     }
 }
 
-/** The zoom and focal point that make [panel] (fractions of the page) fill the screen, centred; null before the page is measured. */
+/** Zoom relative to the page's pixels while keeping the selected panel's crop bounded. */
 @OptIn(ExperimentalTelephotoApi::class)
 private fun ZoomableState.panelMove(panel: PageRect): Pair<Float, ZoomFocalPoint>? {
     val transformation = contentTransformation
@@ -318,8 +315,14 @@ private fun ZoomableState.panelMove(panel: PageRect): Pair<Float, ZoomFocalPoint
     val viewport = coordinateSystem.viewportSize
     if (content.width <= 0f || content.height <= 0f || viewport.width <= 0f || viewport.height <= 0f) return null
     if (panel.width <= 0f || panel.height <= 0f) return null
-    // Zoom relative to the page's own pixels: the panel's size against the screen's.
-    val target = min(viewport.width / (panel.width * content.width), viewport.height / (panel.height * content.height)) * PANEL_FILL
+    // Telephoto clamps translation while the whole image is smaller than its viewport. At least
+    // cover the viewport once so moving a panel to its center is possible; the shared scale helper
+    // only fills the selected panel further when the resulting crop remains small.
+    val pageCover = max(viewport.width / content.width, viewport.height / content.height)
+    val target = max(
+        guidedPanelScale(panel, content.width, content.height, viewport.width, viewport.height),
+        pageCover,
+    )
     val centre = Offset((panel.left + panel.width / 2f) * content.width, (panel.top + panel.height / 2f) * content.height)
     return target to ZoomFocalPoint.moveToViewportCenter(SpatialOffset(centre, CoordinateSpace.ZoomableContent))
 }

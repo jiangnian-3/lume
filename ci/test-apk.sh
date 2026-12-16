@@ -11,6 +11,7 @@ exec > >(tee -a evidence/test-runner.log) 2>&1
 PACKAGE_NAME="com.lume.app"
 TITLE_URL="https://www.webmota.com/comic/yirenzhixia-dongmantang"
 TITLE_HINT="一人之下"
+POPULAR_TITLE_HINT="(劍尊歸來|剑尊归来)"
 GUIDED_REGEX='^(引导式分镜阅读|Guided panel view)$'
 SETTINGS_REGEX='^(设置|Settings)$'
 READ_REGEX='^(阅读|Read)$'
@@ -228,6 +229,30 @@ assert_reader_healthy() {
   fi
 }
 
+open_baozi_popular_cover() {
+  echo "OPEN_BAOZI_POPULAR_AND_CAPTURE_COVER"
+  adb shell am force-stop "$PACKAGE_NAME" || true
+  adb shell am start -W -n "$PACKAGE_NAME/.MainActivity"
+  wait_for_regex '^(菜单|Menu)$' 90 "main navigation menu"
+  tap_regex '^(菜单|Menu)$' "open main menu"
+  wait_for_regex '(书源|Source|Sources)' 30 "source manager menu item"
+  tap_regex '(书源|Source|Sources)' "open source manager"
+  ensure_visible_regex '包子漫画' "Baozi source"
+  tap_regex '包子漫画' "select Baozi source"
+  dump_ui "$CURRENT_XML"
+  local source_info source_selected
+  source_info="$(python3 ci/ui_tree.py control "$CURRENT_XML" --regex '包子漫画')" || fail "cannot read selected state for Baozi source"
+  source_selected="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("checked") or d.get("selected"))' <<< "$source_info")"
+  [[ "$source_selected" == "true" ]] || fail "Baozi was not selected as the active source ($source_info)"
+  adb shell input keyevent 4
+  tap_regex '(发现|Catalog|Каталог)' "open the source catalog"
+  wait_for_regex "$POPULAR_TITLE_HINT" 120 "Baozi popular title with a live cover"
+  sleep 5
+  assert_reader_healthy
+  capture "baozi-popular-cover"
+  echo "BAOZI_POPULAR_COVER_CAPTURED source=包子漫画 title=劍尊歸來"
+}
+
 open_title_and_episode() {
   echo "OPEN_SOURCE_TITLE $TITLE_URL"
   adb shell am force-stop "$PACKAGE_NAME" || true
@@ -382,6 +407,7 @@ adb shell pm grant "$PACKAGE_NAME" android.permission.POST_NOTIFICATIONS >/dev/n
 adb shell am force-stop "$PACKAGE_NAME" || true
 adb shell pm clear "$PACKAGE_NAME" | tee evidence/pm-clear-first.txt
 
+open_baozi_popular_cover
 open_title_and_episode
 configure_guided_mode "$PAGED_REGEX" "paged"
 capture_guided_frames "paged"

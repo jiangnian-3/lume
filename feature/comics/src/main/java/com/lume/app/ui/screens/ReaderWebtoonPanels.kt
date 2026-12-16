@@ -3,6 +3,7 @@ package com.lume.app.ui.screens
 import com.lume.app.domain.page.PageRect
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.min
 
 /*
@@ -142,7 +143,7 @@ internal fun guidedSwipeDelta(distancePx: Float, thresholdPx: Float = 56f): Int?
     else -> -1
 }
 
-/** Scale needed to contain one detected panel, with a small breathing margin around its frame. */
+/** Scale to fill the viewport when the crop stays small; otherwise preserve the entire frame. */
 internal fun guidedPanelScale(
     panel: PageRect,
     pageWidthPx: Float,
@@ -155,7 +156,13 @@ internal fun guidedPanelScale(
     ) return 1f
     val widthFit = viewportWidthPx / (pageWidthPx * panel.width).coerceAtLeast(1f)
     val heightFit = viewportHeightPx / (pageHeightPx * panel.height).coerceAtLeast(1f)
-    return (min(widthFit, heightFit) * GUIDED_PANEL_FILL).coerceIn(GUIDED_PANEL_MIN_SCALE, GUIDED_PANEL_MAX_SCALE)
+    val containScale = min(widthFit, heightFit)
+    val coverScale = max(widthFit, heightFit)
+    val coverWidthRatio = coverScale * GUIDED_PANEL_FILL * panel.width * pageWidthPx / viewportWidthPx
+    val coverHeightRatio = coverScale * GUIDED_PANEL_FILL * panel.height * pageHeightPx / viewportHeightPx
+    val canCropSafely = max(coverWidthRatio, coverHeightRatio) <= GUIDED_PANEL_MAX_OVERSCAN
+    val target = if (canCropSafely) coverScale else containScale
+    return (target * GUIDED_PANEL_FILL).coerceIn(GUIDED_PANEL_MIN_SCALE, GUIDED_PANEL_MAX_SCALE)
 }
 
 /** A pixel-space rectangle used by the guided camera and its hard viewport mask. */
@@ -192,11 +199,9 @@ internal fun transformCameraRect(
 
 /**
  * Compute a guided camera target from the panel's current, untransformed screen rectangle.
- *
- * The panel is centred horizontally and starts near the top of the viewport vertically. That is
- * intentional: centring a short top panel in a portrait page leaves a large black band above it
- * and makes the camera look as if it is pointing below the frame. The mask drawn by the reader
- * hides everything outside this rectangle, including the following panel in the same page.
+ * The selected frame is centred in both axes. A cover scale is used only when it trims a small
+ * amount of the detected gutter; wider crops fall back to containing the entire frame. The mask
+ * hides everything outside the aperture, including any neighbouring panel in the same page.
  */
 internal fun guidedPanelCamera(
     panel: PageRect,
@@ -216,8 +221,7 @@ internal fun guidedPanelCamera(
     )
     val targetWidth = source.width * scale
     val targetHeight = source.height * scale
-    val targetTop = (viewportHeightPx * GUIDED_PANEL_TOP_MARGIN)
-        .coerceAtMost((viewportHeightPx - targetHeight).coerceAtLeast(0f))
+    val targetTop = (viewportHeightPx - targetHeight) / 2f
     val target = CameraRect(
         (viewportWidthPx - targetWidth) / 2f,
         targetTop,
@@ -268,7 +272,6 @@ private const val PANEL_EDGE_TOLERANCE = 0.02f
 private const val WEBTOON_FULL_WIDTH_FRACTION = 0.92f
 /** Leave only a small frame around the selected panel; the mask supplies the hard edge. */
 private const val GUIDED_PANEL_FILL = 0.98f
-internal const val GUIDED_PANEL_MIN_SCALE = 0.98f
+internal const val GUIDED_PANEL_MIN_SCALE = 0.25f
 internal const val GUIDED_PANEL_MAX_SCALE = 12f
-/** Top margin for the selected frame; the old camera centred short top frames too low. */
-private const val GUIDED_PANEL_TOP_MARGIN = 0.015f
+internal const val GUIDED_PANEL_MAX_OVERSCAN = 1.12f

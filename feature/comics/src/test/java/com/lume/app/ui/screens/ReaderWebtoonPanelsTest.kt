@@ -116,7 +116,7 @@ class ReaderWebtoonPanelsTest {
     }
 
     @Test
-    fun guidedCameraScaleEnlargesSmallPanelsButDoesNotUpscaleWholePage() {
+    fun guidedCameraEnlargesSmallPanelsAndCanContainAWholeTallPage() {
         val small = guidedPanelScale(
             PageRect(0.2f, 0.1f, 0.8f, 0.25f),
             pageWidthPx = 1_000f,
@@ -126,14 +126,14 @@ class ReaderWebtoonPanelsTest {
         )
         assertTrue("a small panel should be enlarged", small > 1.2f)
         assertEquals(
-            GUIDED_PANEL_MIN_SCALE,
+            0.49f,
             guidedPanelScale(PageRect.Full, 1_000f, 2_000f, 1_000f, 1_000f),
-            0f,
+            0.001f,
         )
     }
 
     @Test
-    fun extremeHorizontalAndVerticalPanelsUseWhicheverViewportDimensionLimitsFirst() {
+    fun extremeAspectPanelsUseSafeCropAndCenterTheSelectedFrame() {
         val viewportWidth = 1_000f
         val viewportHeight = 1_000f
         val wide = guidedPanelCamera(
@@ -154,12 +154,20 @@ class ReaderWebtoonPanelsTest {
             viewportWidthPx = viewportWidth,
             viewportHeightPx = viewportHeight,
         ).panelOnScreen
+        listOf(wide, tall).forEach { frame ->
+            assertTrue(frame.width > 0f && frame.height > 0f)
+            assertTrue(
+                "selected frame is centered horizontally",
+                kotlin.math.abs((frame.left + frame.right) / 2f - viewportWidth / 2f) < 0.01f,
+            )
+            assertTrue(
+                "selected frame is centered vertically",
+                kotlin.math.abs((frame.top + frame.bottom) / 2f - viewportHeight / 2f) < 0.01f,
+            )
+            assertTrue("crop stays inside the overscan allowance", max(frame.width / viewportWidth, frame.height / viewportHeight) <= GUIDED_PANEL_MAX_OVERSCAN + 0.003f)
+        }
         assertEquals(0.98f, max(wide.width / viewportWidth, wide.height / viewportHeight), 0.003f)
         assertEquals(0.98f, max(tall.width / viewportWidth, tall.height / viewportHeight), 0.003f)
-        listOf(wide, tall).forEach { frame ->
-            assertTrue(frame.left >= 0f && frame.top >= 0f)
-            assertTrue(frame.right <= viewportWidth && frame.bottom <= viewportHeight)
-        }
     }
 
     @Test
@@ -196,10 +204,9 @@ class ReaderWebtoonPanelsTest {
         assertTrue(sequence[0].left < sequence[1].left)
         assertTrue(sequence[2].top < sequence[3].top && sequence[3].top < sequence[4].top)
 
-        // The five stops come from the real 400x635 Baozi fixture; test their fitted on-screen
-        // rectangles too, not just the ordering. The selected frame reaches the limiting viewport
-        // edge with only the intended ~2% total breathing border, while every other real panel is
-        // outside the reveal aperture (the runtime mask paints it as the reader background).
+        // The five stops come from the real 400x635 Baozi fixture; check their camera placement
+        // as well as ordering. Frames stay centered; only a small crop is allowed for nearly
+        // viewport-shaped panels, while wider panels are contained rather than losing text.
         val viewportWidth = 917f
         val viewportHeight = 1_840f
         val pageWidth = viewportWidth
@@ -221,11 +228,12 @@ class ReaderWebtoonPanelsTest {
             assertEquals(frame.top, transformed.top, 0.01f)
             assertEquals(frame.right, transformed.right, 0.01f)
             assertEquals(frame.bottom, transformed.bottom, 0.01f)
-            assertTrue("sample panel $index must not be clipped on the left", frame.left >= 0f)
-            assertTrue("sample panel $index must not be clipped on the top", frame.top >= 0f)
-            assertTrue("sample panel $index must not be clipped on the right", frame.right <= viewportWidth)
-            assertTrue("sample panel $index must not be clipped on the bottom", frame.bottom <= viewportHeight)
-            assertEquals(0.98f, max(frame.width / viewportWidth, frame.height / viewportHeight), 0.003f)
+            assertEquals(viewportWidth / 2f, (frame.left + frame.right) / 2f, 0.01f)
+            assertEquals(viewportHeight / 2f, (frame.top + frame.bottom) / 2f, 0.01f)
+            assertTrue(
+                "sample panel $index crop must stay inside the overscan allowance",
+                max(frame.width / viewportWidth, frame.height / viewportHeight) <= GUIDED_PANEL_MAX_OVERSCAN + 0.003f,
+            )
 
             panels.forEachIndexed { otherIndex, other ->
                 if (otherIndex != index) {

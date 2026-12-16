@@ -103,7 +103,7 @@ internal object BaoziParsing {
             val title = anchor.attr("title").ifBlank { anchor.selectFirst("h3, h4, .comics-card__title")?.text().orEmpty() }
                 .ifBlank { anchor.text().trim() }
             if (title.isBlank()) return@mapNotNull null
-            val cover = anchor.selectFirst("img")?.let { imageUrl(it, base) }
+            val cover = firstImageUrl(anchor, base)
             TitleSummary(
                 id = href,
                 title = title,
@@ -116,8 +116,8 @@ internal object BaoziParsing {
     fun details(doc: Document, id: String, base: String): TitleDetails? {
         val title = doc.selectFirst("h1.comics-detail__title, .comics-detail__title, h1")?.text()?.trim()
             ?: meta(doc, "og:novel:book_name") ?: return null
-        val cover = meta(doc, "og:image")?.let { resolveUrl(base, it).toString() }
-            ?: doc.selectFirst(".comics-detail__poster img, .comics-detail__poster amp-img, img.comics-detail__cover")?.let { imageUrl(it, base) }
+        val cover = meta(doc, "og:image")?.let { normalizeImageUrl(it, base) }
+            ?: doc.selectFirst(".comics-detail__poster, .comics-detail__cover")?.let { firstImageUrl(it, base) }
         val description = doc.selectFirst(".comics-detail__desc")?.text()?.trim() ?: meta(doc, "description")
         val author = doc.selectFirst(".comics-detail__author")?.text()?.trim().orEmpty()
         val genres = doc.select(".comics-detail .tag-list .tag, .comics-detail .tag-list span")
@@ -163,10 +163,22 @@ internal object BaoziParsing {
             .distinct()
             .mapIndexed(::ComicPage)
 
+    private fun firstImageUrl(root: Element, base: String): String? {
+        val candidates = buildList {
+            if (root.tagName() == "amp-img" || root.tagName() == "img") add(root)
+            addAll(root.select("amp-img[src], amp-img[data-src], img[data-src], img[src], img[srcset]"))
+        }
+        return candidates.firstNotNullOfOrNull { imageUrl(it, base) }
+    }
+
     private fun imageUrl(element: Element, base: String): String? {
         val raw = listOf("data-src", "src", "srcset").firstNotNullOfOrNull { key ->
             element.attr(key).substringBefore(',').substringBefore(' ').trim().takeIf(String::isNotBlank)
         } ?: return null
+        return normalizeImageUrl(raw, base)
+    }
+
+    private fun normalizeImageUrl(raw: String, base: String): String? {
         if (raw.contains("default_cover") || raw.contains("apple-icon")) return null
         val resolved = resolveUrl(base, raw)
         // The live reader pages advertise the same /scomic path on a blocked bzcdn host. The

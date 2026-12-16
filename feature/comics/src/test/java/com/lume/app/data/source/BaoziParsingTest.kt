@@ -17,6 +17,35 @@ class BaoziParsingTest {
     }
 
     @Test
+    fun parsesPopularAmpCoverFromOuterImageInsteadOfItsPlaceholder() {
+        val html = """<div class="comics-card"><a href="/comic/demo" title="作品甲">
+          <amp-img src="https://static-tw.baozimh.com/cover/demo.jpg?w=285&amp;h=375&amp;q=100">
+            <amp-img placeholder src="https://static-tw.baozimh.com/cover/default_cover.png">
+              <img src="https://static-tw.baozimh.com/cover/default_cover.png">
+            </amp-img>
+            <amp-img fallback src="https://static-tw.baozimh.com/cover/default_cover.png"></amp-img>
+            <img src="https://static-tw.baozimh.com/cover/demo.jpg?w=285&amp;h=375&amp;q=100">
+          </amp-img>
+        </a></div>"""
+        val row = BaoziParsing.list(Jsoup.parse(html), "https://www.webmota.com").single()
+        assertEquals("https://static-tw.baozimh.com/cover/demo.jpg?w=285&h=375&q=100", row.coverUrl)
+    }
+
+    @Test
+    fun parsesAmpDetailPosterWithoutChoosingItsPlaceholder() {
+        val detail = Jsoup.parse("""<h1 class="comics-detail__title">作品甲</h1>
+          <div class="comics-detail__poster">
+            <amp-img src="https://static-tw.baozimh.com/cover/demo.jpg">
+              <amp-img placeholder src="https://static-tw.baozimh.com/cover/default_cover.png">
+                <img src="https://static-tw.baozimh.com/cover/default_cover.png">
+              </amp-img>
+            </amp-img>
+          </div>""")
+        val title = BaoziParsing.details(detail, "/comic/demo", "https://www.webmota.com")!!
+        assertEquals("https://static-tw.baozimh.com/cover/demo.jpg", title.coverUrl)
+    }
+
+    @Test
     fun parsesDetailsChaptersAndReaderImages() {
         val detail = Jsoup.parse("""<h1 class="comics-detail__title">一人之下</h1>
           <meta property="og:image" content="https://img.example/cover.jpg">

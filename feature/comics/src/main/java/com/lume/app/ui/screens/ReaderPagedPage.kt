@@ -25,12 +25,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -229,6 +227,21 @@ internal fun panelBoundsInViewport(panel: PageRect, imageBounds: Rect): Rect = R
     bottom = imageBounds.top + panel.bottom * imageBounds.height,
 )
 
+/** The four disjoint scrim rectangles around a clipped spotlight aperture. */
+internal fun panelSpotlightScrimRects(cut: Rect, viewport: Size): List<Rect> {
+    if (viewport.width <= 0f || viewport.height <= 0f) return emptyList()
+    val left = cut.left.coerceIn(0f, viewport.width)
+    val top = cut.top.coerceIn(0f, viewport.height)
+    val right = cut.right.coerceIn(left, viewport.width)
+    val bottom = cut.bottom.coerceIn(top, viewport.height)
+    return listOf(
+        Rect(0f, 0f, viewport.width, top),
+        Rect(0f, bottom, viewport.width, viewport.height),
+        Rect(0f, top, left, bottom),
+        Rect(right, top, viewport.width, bottom),
+    ).filterNot(Rect::isEmpty)
+}
+
 /**
  * Covers the full page outside [panel] with the reader backdrop. The full, unclipped Telephoto
  * content bounds are required: the clipped legacy bounds shift the spotlight after zoom and can
@@ -267,10 +280,9 @@ private fun PanelSpotlight(
                 frame.bottom + padding,
             )
         }
-        val scrim = Path().apply {
-            fillType = PathFillType.EvenOdd
-            addRect(Rect(Offset.Zero, size))
-            addRect(cut)
+        val scrimColor = backdrop.copy(alpha = strength)
+        panelSpotlightScrimRects(cut, size).forEach { rect ->
+            drawRect(scrimColor, topLeft = rect.topLeft, size = rect.size)
         }
         if (!zoomState.isAnimationRunning && strength >= 0.99f) {
             val transform = zoomState.contentTransformation
@@ -280,7 +292,6 @@ private fun PanelSpotlight(
                 lastDebugSnapshot[0] = snapshot
             }
         }
-        drawPath(scrim, backdrop.copy(alpha = strength))
     }
 }
 

@@ -116,7 +116,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           mkdir -p evidence/frames evidence/states
-          candidates=(evidence/frames/*-frame-*.png evidence/states/final.png)
+          candidates=(evidence/frames/*-frame-*.png evidence/states/baozi-popular-cover.png evidence/states/final.png)
           screenshots=()
           for screenshot in "${candidates[@]}"; do
             [[ -f "$screenshot" ]] && screenshots+=("$screenshot")
