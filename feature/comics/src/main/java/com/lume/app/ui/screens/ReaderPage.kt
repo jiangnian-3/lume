@@ -48,7 +48,6 @@ import coil3.size.Dimension
 import coil3.size.Size
 import com.lume.app.domain.pageData
 import com.lume.app.domain.page.PageRect
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
@@ -69,6 +68,8 @@ import com.lume.app.domain.ComicPage
 import com.lume.app.ui.theme.AppColors
 import com.lume.app.ui.theme.Motion
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 // One webtoon page: loading, errors, retry, very tall strips, and sharp detail while zoomed;
 // plus the zoom shared by the whole webtoon list.
@@ -78,29 +79,40 @@ internal interface ReaderZoom {
     val scale: Float
     val offset: Offset
     val viewport: IntSize
-    suspend fun animateCameraTo(targetScale: Float, focal: Offset, animate: Boolean = true)
+    suspend fun animateCameraTo(
+        targetScale: Float,
+        targetOffset: Offset,
+        animate: Boolean = true,
+    )
 }
 
 private class ReaderZoomState : ReaderZoom {
+    private val cameraAnimationMutex = Mutex()
     override var scale by mutableFloatStateOf(1f)
     override var offset by mutableStateOf(Offset.Zero)
     override var viewport by mutableStateOf(IntSize.Zero)
 
-    override suspend fun animateCameraTo(targetScale: Float, focal: Offset, animate: Boolean) {
-        val fromScale = scale
-        val fromOffset = offset
-        val toScale = targetScale.coerceIn(1f, 5f)
-        val center = Offset(viewport.width / 2f, viewport.height / 2f)
-        val toOffset = if (toScale <= 1.01f) Offset.Zero else (center - focal) * toScale
-        androidx.compose.animation.core.animate(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = tween(if (animate) 850 else 0, easing = Motion.EmphasizedDecelerate),
-        ) { fraction, _ ->
-            scale = fromScale + (toScale - fromScale) * fraction
-            offset = fromOffset + (toOffset - fromOffset) * fraction
+    override suspend fun animateCameraTo(
+        targetScale: Float,
+        targetOffset: Offset,
+        animate: Boolean,
+    ) {
+        cameraAnimationMutex.withLock {
+            val fromScale = scale
+            val fromOffset = offset
+            val toScale = targetScale.coerceIn(1f, GUIDED_PANEL_MAX_SCALE)
+            // Guided framing is allowed to translate beyond the regular pinch clamp: the panel mask
+            // hides the surrounding page, so aligning the selected frame cannot expose blank corners.
+            val toOffset = targetOffset
+            androidx.compose.animation.core.animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = tween(if (animate) 850 else 0, easing = Motion.EmphasizedDecelerate),
+            ) { fraction, _ ->
+                scale = fromScale + (toScale - fromScale) * fraction
+                offset = fromOffset + (toOffset - fromOffset) * fraction
+            }
         }
-        if (toScale <= 1.01f) reset()
     }
 
     fun reset() {
@@ -211,9 +223,7 @@ internal fun ReaderZoomFrame(
                             change.consume()
                         },
                         onDragEnd = {
-                            if (abs(distance) >= GUIDED_SWIPE_THRESHOLD_PX) {
-                                guidedSwipe?.invoke(if (distance < 0f) 1 else -1)
-                            }
+                            guidedSwipeDelta(distance)?.let { guidedSwipe?.invoke(it) }
                             distance = 0f
                         },
                         onDragCancel = { distance = 0f },
@@ -226,8 +236,6 @@ internal fun ReaderZoomFrame(
         content(Modifier.zoomLayer(state), { state.isZoomed }, state)
     }
 }
-
-private const val GUIDED_SWIPE_THRESHOLD_PX = 56f
 
 /** Applies the zoom state to the layer; reads it only at draw time, so pinching never recomposes. */
 private fun Modifier.zoomLayer(state: ReaderZoomState): Modifier = graphicsLayer {

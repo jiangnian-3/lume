@@ -2,8 +2,10 @@ package com.lume.app.ui.screens
 
 import com.lume.app.domain.page.PageRect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.max
 
 class ReaderWebtoonPanelsTest {
     @Test
@@ -92,6 +94,15 @@ class ReaderWebtoonPanelsTest {
     }
 
     @Test
+    fun guidedSwipeDirectionHasADeadZoneAndDoesNotTreatNonFiniteMovesAsTurns() {
+        assertEquals(1, guidedSwipeDelta(-56f))
+        assertEquals(-1, guidedSwipeDelta(56f))
+        assertNull(guidedSwipeDelta(55.99f))
+        assertNull(guidedSwipeDelta(Float.NaN))
+        assertNull(guidedSwipeDelta(Float.POSITIVE_INFINITY))
+    }
+
+    @Test
     fun guidedCameraScaleEnlargesSmallPanelsButDoesNotUpscaleWholePage() {
         val small = guidedPanelScale(
             PageRect(0.2f, 0.1f, 0.8f, 0.25f),
@@ -106,6 +117,36 @@ class ReaderWebtoonPanelsTest {
             guidedPanelScale(PageRect.Full, 1_000f, 2_000f, 1_000f, 1_000f),
             0f,
         )
+    }
+
+    @Test
+    fun extremeHorizontalAndVerticalPanelsUseWhicheverViewportDimensionLimitsFirst() {
+        val viewportWidth = 1_000f
+        val viewportHeight = 1_000f
+        val wide = guidedPanelCamera(
+            panel = PageRect(0.05f, 0.4f, 0.95f, 0.6f),
+            pageLeftPx = 0f,
+            pageTopPx = -500f,
+            pageWidthPx = 1_000f,
+            pageHeightPx = 2_000f,
+            viewportWidthPx = viewportWidth,
+            viewportHeightPx = viewportHeight,
+        ).panelOnScreen
+        val tall = guidedPanelCamera(
+            panel = PageRect(0.45f, 0.05f, 0.55f, 0.95f),
+            pageLeftPx = 0f,
+            pageTopPx = 0f,
+            pageWidthPx = 1_000f,
+            pageHeightPx = 1_000f,
+            viewportWidthPx = viewportWidth,
+            viewportHeightPx = viewportHeight,
+        ).panelOnScreen
+        assertEquals(0.98f, max(wide.width / viewportWidth, wide.height / viewportHeight), 0.003f)
+        assertEquals(0.98f, max(tall.width / viewportWidth, tall.height / viewportHeight), 0.003f)
+        listOf(wide, tall).forEach { frame ->
+            assertTrue(frame.left >= 0f && frame.top >= 0f)
+            assertTrue(frame.right <= viewportWidth && frame.bottom <= viewportHeight)
+        }
     }
 
     @Test
@@ -141,6 +182,58 @@ class ReaderWebtoonPanelsTest {
         assertTrue(sequence.drop(2).all { it.width > 0.9f })
         assertTrue(sequence[0].left < sequence[1].left)
         assertTrue(sequence[2].top < sequence[3].top && sequence[3].top < sequence[4].top)
+
+        // The five stops come from the real 400x635 Baozi fixture; test their fitted on-screen
+        // rectangles too, not just the ordering. The selected frame reaches the limiting viewport
+        // edge with only the intended ~2% total breathing border, while every other real panel is
+        // outside the reveal aperture (the runtime mask paints it as the reader background).
+        val viewportWidth = 917f
+        val viewportHeight = 1_840f
+        val pageWidth = viewportWidth
+        val pageHeight = pageWidth / (400f / 635f)
+        panels.forEachIndexed { index, panel ->
+            val pageTop = viewportHeight / 2f - panelProgress(panel) * pageHeight
+            val camera = guidedPanelCamera(
+                panel = panel,
+                pageLeftPx = 0f,
+                pageTopPx = pageTop,
+                pageWidthPx = pageWidth,
+                pageHeightPx = pageHeight,
+                viewportWidthPx = viewportWidth,
+                viewportHeightPx = viewportHeight,
+            )
+            val frame = camera.panelOnScreen
+            val transformed = transformCameraRect(camera.sourceFrame, camera.scale, camera.offset, viewportWidth, viewportHeight)
+            assertEquals(frame.left, transformed.left, 0.01f)
+            assertEquals(frame.top, transformed.top, 0.01f)
+            assertEquals(frame.right, transformed.right, 0.01f)
+            assertEquals(frame.bottom, transformed.bottom, 0.01f)
+            assertTrue("sample panel $index must not be clipped on the left", frame.left >= 0f)
+            assertTrue("sample panel $index must not be clipped on the top", frame.top >= 0f)
+            assertTrue("sample panel $index must not be clipped on the right", frame.right <= viewportWidth)
+            assertTrue("sample panel $index must not be clipped on the bottom", frame.bottom <= viewportHeight)
+            assertEquals(0.98f, max(frame.width / viewportWidth, frame.height / viewportHeight), 0.003f)
+
+            panels.forEachIndexed { otherIndex, other ->
+                if (otherIndex != index) {
+                    val otherOnScreen = transformCameraRect(
+                        CameraRect(
+                            other.left * pageWidth,
+                            pageTop + other.top * pageHeight,
+                            other.right * pageWidth,
+                            pageTop + other.bottom * pageHeight,
+                        ),
+                        camera.scale,
+                        camera.offset,
+                        viewportWidth,
+                        viewportHeight,
+                    )
+                    val overlaps = otherOnScreen.left < frame.right && otherOnScreen.right > frame.left &&
+                        otherOnScreen.top < frame.bottom && otherOnScreen.bottom > frame.top
+                    assertTrue("sample neighbor $otherIndex must not leak into panel $index", !overlaps)
+                }
+            }
+        }
     }
 
     private fun realBaoziPage3Panels(): List<PageRect> = listOf(

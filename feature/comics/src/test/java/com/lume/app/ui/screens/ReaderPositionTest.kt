@@ -42,6 +42,17 @@ class ReaderPositionTest {
     }
 
     @Test
+    fun guidedStripNavigationSkipsDividersInBothDirectionsAndStopsAtFirstAndLastPage() {
+        assertEquals(4, nextGuidedPageIndex(strip, fromIndex = 2, delta = 1))
+        assertEquals(2, nextGuidedPageIndex(strip, fromIndex = 4, delta = -1))
+        assertEquals(9, nextGuidedPageIndex(strip, fromIndex = 7, delta = 1))
+        assertEquals(7, nextGuidedPageIndex(strip, fromIndex = 9, delta = -1))
+        assertNull(nextGuidedPageIndex(strip, fromIndex = 0, delta = -1))
+        assertNull(nextGuidedPageIndex(strip, fromIndex = 10, delta = 1))
+        assertNull(nextGuidedPageIndex(strip, fromIndex = 4, delta = 0))
+    }
+
+    @Test
     fun trailingSlashChapterIdsMatch() {
         assertEquals(5, stripIndexOf(strip, "c2/", 1))
         assertTrue(chapterIdsMatch("/ch/1/", "/ch/1"))

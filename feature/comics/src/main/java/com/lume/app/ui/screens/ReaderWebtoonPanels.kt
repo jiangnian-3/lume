@@ -119,6 +119,29 @@ internal fun webtoonPanelSequence(
     }.sortedWith(compareBy<PageRect> { it.top }.thenBy { it.left })
 }
 
+/** Return the next page item in strip order, skipping chapter dividers; null at either edge. */
+internal fun nextGuidedPageIndex(
+    strip: List<ReaderStripItem>,
+    fromIndex: Int,
+    delta: Int,
+): Int? {
+    if (delta == 0 || fromIndex !in strip.indices) return null
+    val step = if (delta > 0) 1 else -1
+    var index = fromIndex + step
+    while (index in strip.indices) {
+        if (strip[index] is ReaderStripItem.Page) return index
+        index += step
+    }
+    return null
+}
+
+/** Convert a vertical drag into guided-page direction; short drags remain taps. */
+internal fun guidedSwipeDelta(distancePx: Float, thresholdPx: Float = 56f): Int? = when {
+    !distancePx.isFinite() || abs(distancePx) < thresholdPx -> null
+    distancePx < 0f -> 1
+    else -> -1
+}
+
 /** Scale needed to contain one detected panel, with a small breathing margin around its frame. */
 internal fun guidedPanelScale(
     panel: PageRect,
@@ -132,8 +155,94 @@ internal fun guidedPanelScale(
     ) return 1f
     val widthFit = viewportWidthPx / (pageWidthPx * panel.width).coerceAtLeast(1f)
     val heightFit = viewportHeightPx / (pageHeightPx * panel.height).coerceAtLeast(1f)
-    return (min(widthFit, heightFit) * GUIDED_PANEL_FILL).coerceIn(1f, 4.5f)
+    return (min(widthFit, heightFit) * GUIDED_PANEL_FILL).coerceIn(1f, GUIDED_PANEL_MAX_SCALE)
 }
+
+/** A pixel-space rectangle used by the guided camera and its hard viewport mask. */
+internal data class CameraRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
+}
+
+/** A pixel-space translation; kept independent of Compose so the camera math is JVM-testable. */
+internal data class CameraOffset(val x: Float, val y: Float)
+
+/** The target transform and the panel rectangle after that transform. */
+internal data class GuidedPanelCamera(
+    val scale: Float,
+    val offset: CameraOffset,
+    val sourceFrame: CameraRect,
+    val panelOnScreen: CameraRect,
+)
+
+/** Transform a rectangle through the same centre-origin layer as [ReaderZoomState]. */
+internal fun transformCameraRect(
+    rect: CameraRect,
+    scale: Float,
+    offset: CameraOffset,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+): CameraRect {
+    val cx = viewportWidthPx / 2f
+    val cy = viewportHeightPx / 2f
+    fun x(value: Float) = cx + (value - cx) * scale + offset.x
+    fun y(value: Float) = cy + (value - cy) * scale + offset.y
+    return CameraRect(x(rect.left), y(rect.top), x(rect.right), y(rect.bottom))
+}
+
+/**
+ * Compute a guided camera target from the panel's current, untransformed screen rectangle.
+ *
+ * The panel is centred horizontally and starts near the top of the viewport vertically. That is
+ * intentional: centring a short top panel in a portrait page leaves a large black band above it
+ * and makes the camera look as if it is pointing below the frame. The mask drawn by the reader
+ * hides everything outside this rectangle, including the following panel in the same page.
+ */
+internal fun guidedPanelCamera(
+    panel: PageRect,
+    pageLeftPx: Float,
+    pageTopPx: Float,
+    pageWidthPx: Float,
+    pageHeightPx: Float,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+): GuidedPanelCamera {
+    val scale = guidedPanelScale(panel, pageWidthPx, pageHeightPx, viewportWidthPx, viewportHeightPx)
+    val source = CameraRect(
+        pageLeftPx + panel.left * pageWidthPx,
+        pageTopPx + panel.top * pageHeightPx,
+        pageLeftPx + panel.right * pageWidthPx,
+        pageTopPx + panel.bottom * pageHeightPx,
+    )
+    val targetWidth = source.width * scale
+    val targetHeight = source.height * scale
+    val targetTop = (viewportHeightPx * GUIDED_PANEL_TOP_MARGIN)
+        .coerceAtMost((viewportHeightPx - targetHeight).coerceAtLeast(0f))
+    val target = CameraRect(
+        (viewportWidthPx - targetWidth) / 2f,
+        targetTop,
+        (viewportWidthPx + targetWidth) / 2f,
+        targetTop + targetHeight,
+    )
+    val sourceCenterX = (source.left + source.right) / 2f
+    val sourceCenterY = (source.top + source.bottom) / 2f
+    val targetCenterX = (target.left + target.right) / 2f
+    val targetCenterY = (target.top + target.bottom) / 2f
+    val viewportCenterX = viewportWidthPx / 2f
+    val viewportCenterY = viewportHeightPx / 2f
+    val offset = CameraOffset(
+        targetCenterX - viewportCenterX - (sourceCenterX - viewportCenterX) * scale,
+        targetCenterY - viewportCenterY - (sourceCenterY - viewportCenterY) * scale,
+    )
+    return GuidedPanelCamera(
+        scale = scale,
+        offset = offset,
+        sourceFrame = source,
+        panelOnScreen = transformCameraRect(source, scale, offset, viewportWidthPx, viewportHeightPx),
+    )
+}
+
+
 
 /** Resume at the band containing the saved vertical spot, or the nearest band if it falls in a gutter. */
 internal fun panelIndexForProgress(panels: List<PageRect>, progress: Float): Int {
@@ -157,4 +266,8 @@ private const val WEBTOON_PANEL_OVERLAP = 0.12f
 private const val PANEL_ROW_TOP_TOLERANCE = 0.08f
 private const val PANEL_EDGE_TOLERANCE = 0.02f
 private const val WEBTOON_FULL_WIDTH_FRACTION = 0.92f
-private const val GUIDED_PANEL_FILL = 0.94f
+/** Leave only a small frame around the selected panel; the mask supplies the hard edge. */
+private const val GUIDED_PANEL_FILL = 0.98f
+internal const val GUIDED_PANEL_MAX_SCALE = 12f
+/** Top margin for the selected frame; the old camera centred short top frames too low. */
+private const val GUIDED_PANEL_TOP_MARGIN = 0.015f

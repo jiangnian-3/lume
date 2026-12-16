@@ -27,11 +27,13 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import com.lume.app.domain.page.PageRect
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
@@ -40,8 +42,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import android.os.Build
 import com.lume.app.data.library.ReadingLists
@@ -93,6 +96,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -149,7 +153,7 @@ fun ReaderScreen(
     val scope = rememberCoroutineScope()
     val systemDark = isSystemInDarkTheme()
     /** +1 = next page, -1 = previous; collected by whichever reader mode is active. */
-    val pageTurns = remember { MutableSharedFlow<Int>(extraBufferCapacity = 8) }
+    val pageTurns = remember { MutableSharedFlow<Int>(extraBufferCapacity = 64) }
     /** A page of the current chapter picked on the slider; only the latest one matters. */
     val pageSeeks = remember { MutableSharedFlow<Int>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
     var autoScroll by rememberSaveable { mutableStateOf(false) }
@@ -341,7 +345,9 @@ fun ReaderScreen(
                     else -> return@onPreviewKeyEvent false
                 }
                 // Consume both down and up so the system volume does not change.
-                if (event.type == KeyEventType.KeyDown) pageTurns.tryEmit(delta)
+                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                    pageTurns.tryEmit(delta)
+                }
                 true
             },
     ) {
@@ -382,6 +388,7 @@ fun ReaderScreen(
                                 pageTurns = pageTurns,
                                 pageSeeks = pageSeeks,
                                 colorFilter = colorFilter,
+                                readerBg = readerBg,
                                 autoScroll = autoScroll,
                                 onAutoScrollStop = { autoScroll = false },
                                 onSingleTap = toggleChrome,
@@ -615,6 +622,7 @@ private fun WebtoonReader(
     pageTurns: MutableSharedFlow<Int>,
     pageSeeks: MutableSharedFlow<Int>,
     colorFilter: ColorFilter?,
+    readerBg: Color,
     autoScroll: Boolean,
     onAutoScrollStop: () -> Unit,
     onSingleTap: () -> Unit,
@@ -644,19 +652,30 @@ private fun WebtoonReader(
     var restoring by remember { mutableStateOf(true) }
     var guidedCursor by remember(session) { mutableStateOf<WebtoonPanelCursor?>(null) }
     var guidedSpot by remember(session) { mutableStateOf<ReaderAnchor?>(null) }
+    var analysisRetryRevision by remember(session) { mutableIntStateOf(0) }
+    var guidedMaskSource by remember(session) { mutableStateOf<CameraRect?>(null) }
     val guidedMode by rememberUpdatedState(settings.guidedPanels)
     val persistedGuidedSpot by rememberUpdatedState(guidedSpot)
     val guidedZoom = remember { arrayOfNulls<ReaderZoom>(1) }
-    val failedPanelAnalysis = remember { HashSet<String>() }
+    val failedPanelAnalysis = remember { HashMap<String, Long>() }
+    val analysisReadyPages = remember(session) { HashSet<String>() }
     val analyzer = LocalAppContainer.current.pageAnalyzer
 
     suspend fun panelsFor(index: Int): List<PageRect> {
         val item = vm.strip.getOrNull(index) as? ReaderStripItem.Page ?: return emptyList()
         val url = item.page.imageUrl
-        val layout = analyzer.cached(url) ?: if (url in failedPanelAnalysis) null else {
+        val now = System.currentTimeMillis()
+        val cached = analyzer.cached(url)
+        val retryAt = failedPanelAnalysis[url] ?: Long.MIN_VALUE
+        val layout = cached ?: if (now >= retryAt) {
             withTimeoutOrNull(GUIDED_PANEL_ANALYSIS_TIMEOUT_MS) {
                 runCatching { analyzer.analyze(url) }.getOrNull()
-            }.also { if (it == null) failedPanelAnalysis += url }
+            }.also {
+                if (it == null) failedPanelAnalysis[url] = System.currentTimeMillis() + GUIDED_PANEL_RETRY_DELAY_MS
+                else failedPanelAnalysis.remove(url)
+            }
+        } else {
+            null
         }
         val info = listState.layoutInfo
         val viewportWidth = info.viewportSize.width.takeIf { it > 0 } ?: containerWidth
@@ -699,18 +718,21 @@ private fun WebtoonReader(
         val viewportH = info.viewportSize.height.takeIf { it > 0 } ?: containerHeight
         val pageWidth = (viewportW - 2 * sideMarginPx).coerceAtLeast(1).toFloat()
         val camera = guidedZoom[0] ?: return false
-        val focal = Offset(
-            sideMarginPx.toFloat() + (panel.left + panel.right) / 2f * pageWidth,
-            (visible?.offset?.toFloat() ?: 0f) + panelProgress(panel) * pageHeight,
-        )
-        val targetScale = guidedPanelScale(
+        val cameraTarget = guidedPanelCamera(
             panel = panel,
+            pageLeftPx = sideMarginPx.toFloat(),
+            pageTopPx = visible?.offset?.toFloat() ?: 0f,
             pageWidthPx = pageWidth,
             pageHeightPx = pageHeight,
             viewportWidthPx = viewportW.toFloat(),
             viewportHeightPx = viewportH.toFloat(),
         )
-        camera.animateCameraTo(targetScale, focal, animate = animate && !vm.settings.eInk)
+        guidedMaskSource = cameraTarget.sourceFrame
+        camera.animateCameraTo(
+            targetScale = cameraTarget.scale,
+            targetOffset = Offset(cameraTarget.offset.x, cameraTarget.offset.y),
+            animate = animate && !vm.settings.eInk,
+        )
         return true
     }
 
@@ -731,16 +753,15 @@ private fun WebtoonReader(
             showGuidedPanel(index, nextPanel, animate = true)
             return
         }
-        var nextIndex = index + if (delta > 0) 1 else -1
-        while (nextIndex in vm.strip.indices) {
-            if (vm.strip[nextIndex] is ReaderStripItem.Page) {
-                val nextPanels = panelsFor(nextIndex)
-                if (nextPanels.isNotEmpty()) {
-                    showGuidedPanel(nextIndex, if (delta > 0) 0 else nextPanels.lastIndex, animate = true)
-                    return
-                }
+        var nextIndex = nextGuidedPageIndex(vm.strip, index, delta)
+        while (nextIndex != null) {
+            val candidateIndex = nextIndex
+            val nextPanels = panelsFor(candidateIndex)
+            if (nextPanels.isNotEmpty()) {
+                showGuidedPanel(candidateIndex, if (delta > 0) 0 else nextPanels.lastIndex, animate = true)
+                return
             }
-            nextIndex += if (delta > 0) 1 else -1
+            nextIndex = nextGuidedPageIndex(vm.strip, candidateIndex, delta)
         }
         onEdge(delta > 0)
     }
@@ -892,6 +913,37 @@ private fun WebtoonReader(
             .nestedScroll(edgeNotifier),
     ) { zoomModifier, isZoomed, zoom ->
         guidedZoom[0] = zoom
+        var previousGuidedViewport by remember(session) { mutableStateOf(IntSize.Zero) }
+        LaunchedEffect(zoom.viewport, containerWidth, containerHeight, settings.guidedPanels, guidedCursor?.key, guidedCursor?.panel) {
+            val viewport = zoom.viewport
+            if (viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
+            val resized = previousGuidedViewport != IntSize.Zero && previousGuidedViewport != viewport
+            previousGuidedViewport = viewport
+            if (!settings.guidedPanels || !resized) return@LaunchedEffect
+            val cursor = guidedCursor ?: return@LaunchedEffect
+            val index = vm.strip.indexOfFirst { it.key() == cursor.key }
+            if (index >= 0) {
+                val panels = panelsFor(index)
+                val progress = guidedSpot?.pageOffset ?: vm.anchor.pageOffset
+                showGuidedPanel(index, panelIndexForProgress(panels, progress), animate = false)
+            }
+        }
+        LaunchedEffect(analysisRetryRevision, settings.guidedPanels) {
+            if (!settings.guidedPanels || analysisRetryRevision == 0) return@LaunchedEffect
+            val cursor = guidedCursor ?: return@LaunchedEffect
+            val index = vm.strip.indexOfFirst { it.key() == cursor.key }
+            val current = vm.strip.getOrNull(index) as? ReaderStripItem.Page ?: return@LaunchedEffect
+            if (current.page.imageUrl !in analysisReadyPages) return@LaunchedEffect
+            delay(250)
+            if (guidedCursor?.key != cursor.key || guidedCursor?.panel != cursor.panel) return@LaunchedEffect
+            failedPanelAnalysis.remove(current.page.imageUrl)
+            val panels = panelsFor(index)
+            val progress = guidedSpot?.pageOffset ?: vm.anchor.pageOffset
+            showGuidedPanel(index, panelIndexForProgress(panels, progress), animate = false)
+        }
+        LaunchedEffect(settings.guidedPanels) {
+            if (!settings.guidedPanels) guidedMaskSource = null
+        }
         // Recomposes only when crossing 1x, not on every pinch frame.
         val scrollEnabled by remember { derivedStateOf { !isZoomed() } }
         // Zoomed in and settled: the part of each visible page on screen, decoded again sharply.
@@ -950,7 +1002,13 @@ private fun WebtoonReader(
                     is ReaderStripItem.Page -> ReaderPageImage(
                         page = item.page,
                         aspect = vm.aspectOf(item.chapter.id, item.indexInChapter),
-                        onAspect = { vm.reportAspect(item.chapter.id, item.indexInChapter, it) },
+                        onAspect = {
+                            vm.reportAspect(item.chapter.id, item.indexInChapter, it)
+                            if (analysisReadyPages.add(item.page.imageUrl)) {
+                                failedPanelAnalysis.remove(item.page.imageUrl)
+                                if (settings.guidedPanels && guidedCursor?.key == item.key()) analysisRetryRevision++
+                            }
+                        },
                         colorFilter = colorFilter,
                         detail = details[item.key()],
                         detailScale = detailScale,
@@ -962,6 +1020,31 @@ private fun WebtoonReader(
                 }
             }
         }
+        if (guidedMode) GuidedPanelMask(guidedMaskSource, zoom, readerBg)
+    }
+}
+
+@Composable
+private fun GuidedPanelMask(source: CameraRect?, zoom: ReaderZoom, background: Color) {
+    if (source == null) return
+    Canvas(Modifier.fillMaxSize()) {
+        val frame = transformCameraRect(
+            source,
+            zoom.scale,
+            CameraOffset(zoom.offset.x, zoom.offset.y),
+            size.width,
+            size.height,
+        )
+        val left = frame.left.coerceIn(0f, size.width)
+        val top = frame.top.coerceIn(0f, size.height)
+        val right = frame.right.coerceIn(left, size.width)
+        val bottom = frame.bottom.coerceIn(top, size.height)
+        if (top > 0f) drawRect(background, Offset.Zero, Size(size.width, top))
+        if (bottom < size.height) drawRect(background, Offset(0f, bottom), Size(size.width, size.height - bottom))
+        if (left > 0f && bottom > top) drawRect(background, Offset(0f, top), Size(left, bottom - top))
+        if (right < size.width && bottom > top) {
+            drawRect(background, Offset(right, top), Size(size.width - right, bottom - top))
+        }
     }
 }
 
@@ -970,6 +1053,7 @@ private data class WebtoonPanelCursor(val key: String, val panel: Int)
 /** Inspiration: Mangaka/Kurenai Animated Chapters (gutter-guided camera motion) and Leaf Reader's panel-camera/fallback architecture; this uses Lume's detector and contains no copied third-party implementation. */
 private const val GUIDED_CHROME_TAP_FRACTION = 0.16f
 private const val GUIDED_PANEL_ANALYSIS_TIMEOUT_MS = 2_500L
+private const val GUIDED_PANEL_RETRY_DELAY_MS = 1_500L
 
 private data class WebtoonPosition(
     val anchor: ReaderAnchor,
