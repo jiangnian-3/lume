@@ -2,6 +2,7 @@ package com.lume.app.data.source
 
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -14,6 +15,25 @@ class BaoziParsingTest {
         assertEquals("作品甲", rows.single().title)
         assertEquals("/comic/demo", rows.single().id)
         assertEquals("https://img.example/cover.jpg", rows.single().coverUrl)
+    }
+
+    @Test
+    fun skipsAmpMustacheTemplatesAndUnresolvedCoverUrls() {
+        val html = """<template type="amp-mustache">
+          <div class="comics-card"><a href="/comic/{{comic_id}}" title="{{name}}">
+            <amp-img src="https://static-tw.baozimh.com/cover/{{comic_id}}.jpg?w=285&amp;h=375&amp;q=100"></amp-img>
+          </a></div>
+        </template>
+        <div class="comics-card"><a href="/comic/concrete-title" title="具体作品">
+          <amp-img src="https://static-tw.baozimh.com/cover/{{comic_id}}.jpg?w=285&amp;h=375&amp;q=100"></amp-img>
+        </a></div>"""
+
+        val rows = BaoziParsing.list(Jsoup.parse(html), "https://www.webmota.com")
+
+        assertEquals(1, rows.size)
+        assertEquals("具体作品", rows.single().title)
+        assertEquals("/comic/concrete-title", rows.single().id)
+        assertNull(rows.single().coverUrl)
     }
 
     @Test

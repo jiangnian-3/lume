@@ -98,8 +98,10 @@ internal object BaoziParsing {
     fun list(doc: Document, base: String): List<TitleSummary> {
         val seen = linkedSetOf<String>()
         return doc.select("a[href^='/comic/']").mapNotNull { anchor ->
-            val href = anchor.attr("href").substringBefore('?')
-            if (href.startsWith("/comic/chapter/") || !seen.add(href)) return@mapNotNull null
+            val href = anchor.attr("href").substringBefore('?').trim()
+            // Some Baozi pages include an AMP-Mustache card template before the populated list.
+            // Its {{comic_id}} href and {{name}} title are client-side placeholders, not a comic.
+            if (isUnresolvedTemplate(href) || href.startsWith("/comic/chapter/") || !seen.add(href)) return@mapNotNull null
             val title = anchor.attr("title").ifBlank { anchor.selectFirst("h3, h4, .comics-card__title")?.text().orEmpty() }
                 .ifBlank { anchor.text().trim() }
             if (title.isBlank()) return@mapNotNull null
@@ -179,7 +181,7 @@ internal object BaoziParsing {
     }
 
     private fun normalizeImageUrl(raw: String, base: String): String? {
-        if (raw.contains("default_cover") || raw.contains("apple-icon")) return null
+        if (isUnresolvedTemplate(raw) || raw.contains("default_cover") || raw.contains("apple-icon")) return null
         val resolved = resolveUrl(base, raw)
         // The live reader pages advertise the same /scomic path on a blocked bzcdn host. The
         // source's static image mirror serves that path directly; both hosts share the same keys.
@@ -188,6 +190,8 @@ internal object BaoziParsing {
             URI(uri.scheme, uri.userInfo, "static-tw.baozimh.com", uri.port, uri.path, uri.query, uri.fragment).toString()
         } else resolved.toString()
     }
+
+    private fun isUnresolvedTemplate(value: String): Boolean = "{{" in value || "}}" in value
 
     private fun meta(doc: Document, key: String): String? =
         doc.selectFirst("meta[property='$key'], meta[name='$key']")?.attr("content")?.takeIf(String::isNotBlank)
