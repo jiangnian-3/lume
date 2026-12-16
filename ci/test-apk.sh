@@ -39,9 +39,11 @@ capture() {
   mkdir -p "$dir"
   adb exec-out screencap -p > "$dir/$tag.png"
   dump_ui "$dir/$tag.xml"
+  python3 ci/ui_tree.py list "$dir/$tag.xml" --package "$PACKAGE_NAME" > "$dir/$tag.ui-summary.txt"
   adb logcat -d -v threadtime > "$dir/$tag.logcat.txt"
   test -s "$dir/$tag.png"
   test -s "$dir/$tag.xml"
+  test -s "$dir/$tag.ui-summary.txt"
   test -s "$dir/$tag.logcat.txt"
   local size
   size="$(stat -c '%s' "$dir/$tag.png")"
@@ -178,6 +180,38 @@ tap_root_center() {
   adb shell input tap "$x" "$y"
 }
 
+tap_paged_forward_from_ui_bounds() {
+  # Test configuration selects RTL. In the paged reader, the left third is the forward
+  # navigation zone; the center third only toggles chrome and is not a page-advance gesture.
+  dump_ui "$CURRENT_XML"
+  local info x y bounds
+  info="$(python3 ci/ui_tree.py root "$CURRENT_XML" --package "$PACKAGE_NAME")" || fail "cannot derive paged forward tap bounds"
+  bounds="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bounds"])' <<< "$info")"
+  read -r x y < <(python3 - "$bounds" <<'PY'
+import re,sys
+m=re.fullmatch(r'\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]',sys.argv[1])
+if not m: raise SystemExit('invalid app bounds: '+sys.argv[1])
+x1,y1,x2,y2=map(int,m.groups())
+width=x2-x1;height=y2-y1
+if width<3 or height<3: raise SystemExit('degenerate app bounds')
+# Stay away from the Android back-gesture edge, but remain securely inside RTL's left third.
+print(x1+max(24,width//10), y1+height//2)
+PY
+) || fail "could not derive RTL tap coordinates from UI bounds"
+  echo "TAP paged-RTL-forward=($x,$y) derived-from=$bounds source=UIAutomator-largest-app-node"
+  adb shell input tap "$x" "$y"
+}
+
+tap_guided_step() {
+  local mode="$1"
+  if [[ "$mode" == "paged" ]]; then
+    tap_paged_forward_from_ui_bounds
+  else
+    tap_root_center
+  fi
+  sleep 1.25
+}
+
 assert_reader_healthy() {
   dump_ui "$CURRENT_XML"
   if has_regex '(页面加载失败|Page failed to load|无法加载章节页面|Could not load chapter pages|无法从网站读取此章节|The page isn.t loaded yet)'; then
@@ -222,6 +256,7 @@ configure_guided_mode() {
   adb shell input keyevent 4
   sleep 1
   wait_for_regex "$SETTINGS_REGEX" 30 "reader toolbar after closing settings"
+  wait_for_regex '^(Guided panel view on|引导式分镜阅读已开启|Чтение по кадрам включено)$' 20 "guided panel mode confirmation"
   assert_reader_healthy
   sleep 2
 }
@@ -243,8 +278,7 @@ capture_guided_frames() {
 
   for ((index = 1; index <= FRAME_COUNT; index++)); do
     local tag="${mode}-frame-$(printf '%02d' "$index")"
-    tap_root_center
-    sleep 1.25
+    tap_guided_step "$mode"
     assert_reader_healthy
     capture "$tag" evidence/frames
     frame_size="$(stat -c '%s' "evidence/frames/$tag.png")"
