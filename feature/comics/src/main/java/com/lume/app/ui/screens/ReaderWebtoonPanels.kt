@@ -155,7 +155,7 @@ internal fun guidedPanelScale(
     ) return 1f
     val widthFit = viewportWidthPx / (pageWidthPx * panel.width).coerceAtLeast(1f)
     val heightFit = viewportHeightPx / (pageHeightPx * panel.height).coerceAtLeast(1f)
-    return (min(widthFit, heightFit) * GUIDED_PANEL_FILL).coerceIn(1f, GUIDED_PANEL_MAX_SCALE)
+    return (min(widthFit, heightFit) * GUIDED_PANEL_FILL).coerceIn(GUIDED_PANEL_MIN_SCALE, GUIDED_PANEL_MAX_SCALE)
 }
 
 /** A pixel-space rectangle used by the guided camera and its hard viewport mask. */
@@ -268,6 +268,7 @@ private const val PANEL_EDGE_TOLERANCE = 0.02f
 private const val WEBTOON_FULL_WIDTH_FRACTION = 0.92f
 /** Leave only a small frame around the selected panel; the mask supplies the hard edge. */
 private const val GUIDED_PANEL_FILL = 0.98f
+internal const val GUIDED_PANEL_MIN_SCALE = 0.98f
 internal const val GUIDED_PANEL_MAX_SCALE = 12f
 /** Top margin for the selected frame; the old camera centred short top frames too low. */
 private const val GUIDED_PANEL_TOP_MARGIN = 0.015f

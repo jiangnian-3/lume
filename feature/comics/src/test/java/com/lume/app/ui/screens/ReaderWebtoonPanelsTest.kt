@@ -113,7 +113,7 @@ class ReaderWebtoonPanelsTest {
         )
         assertTrue("a small panel should be enlarged", small > 1.2f)
         assertEquals(
-            1f,
+            GUIDED_PANEL_MIN_SCALE,
             guidedPanelScale(PageRect.Full, 1_000f, 2_000f, 1_000f, 1_000f),
             0f,
         )

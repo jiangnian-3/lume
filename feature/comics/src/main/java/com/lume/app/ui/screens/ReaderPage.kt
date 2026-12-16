@@ -100,7 +100,7 @@ private class ReaderZoomState : ReaderZoom {
         cameraAnimationMutex.withLock {
             val fromScale = scale
             val fromOffset = offset
-            val toScale = targetScale.coerceIn(1f, GUIDED_PANEL_MAX_SCALE)
+            val toScale = targetScale.coerceIn(GUIDED_PANEL_MIN_SCALE, GUIDED_PANEL_MAX_SCALE)
             // Guided framing is allowed to translate beyond the regular pinch clamp: the panel mask
             // hides the surrounding page, so aligning the selected frame cannot expose blank corners.
             val toOffset = targetOffset
