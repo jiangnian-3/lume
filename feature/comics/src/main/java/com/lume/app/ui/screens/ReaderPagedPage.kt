@@ -108,17 +108,22 @@ private fun rememberPageRequest(
             // A different key makes Coil treat a retry as a new request.
             .apply { if (load.attempt > 0) memoryCacheKeyExtra("attempt", load.attempt.toString()) }
             .listener(
-                onStart = { load.loading = true },
+                onStart = {
+                    load.loading = true
+                    Log.d("PagedImageLoad", "start key=${page.imageUrl.hashCode()} attempt=${load.attempt}")
+                },
                 onSuccess = { _, result ->
                     load.failed = false
                     load.loading = false
                     load.shownKey = result.memoryCacheKey
                     val image = result.image
+                    Log.d("PagedImageLoad", "success key=${page.imageUrl.hashCode()} attempt=${load.attempt} size=${image.width}x${image.height}")
                     if (image.width > 0 && image.height > 0) aspectCallback(image.width.toFloat() / image.height)
                 },
-                onError = { _, _ ->
+                onError = { _, result ->
                     load.failed = true
                     load.loading = false
+                    Log.e("PagedImageLoad", "error key=${page.imageUrl.hashCode()} attempt=${load.attempt} type=${result.throwable::class.simpleName}")
                 },
             )
             .build()
