@@ -1,6 +1,7 @@
 package com.lume.app.ui.screens
 
 import com.lume.app.domain.page.PageRect
+import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -8,6 +9,18 @@ import org.junit.Test
 import kotlin.math.max
 
 class ReaderWebtoonPanelsTest {
+    @Test
+    fun normalizedPagedPanelTracksUnclippedTransformedImageBounds() {
+        val pageBounds = Rect(-80f, -160f, 400f, 800f)
+        val panel = PageRect(0.1f, 0.2f, 0.9f, 0.5f)
+        val viewportRect = panelBoundsInViewport(panel, pageBounds)
+
+        assertEquals(-32f, viewportRect.left, 0f)
+        assertEquals(32f, viewportRect.top, 0f)
+        assertEquals(352f, viewportRect.right, 0f)
+        assertEquals(320f, viewportRect.bottom, 0f)
+    }
+
     @Test
     fun detectorBandsStayTopToBottomAndInvalidRectanglesAreDropped() {
         val ordered = orderedWebtoonPanels(

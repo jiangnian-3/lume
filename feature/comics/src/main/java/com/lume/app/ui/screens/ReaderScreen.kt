@@ -400,6 +400,7 @@ fun ReaderScreen(
                                 pageTurns = pageTurns,
                                 pageSeeks = pageSeeks,
                                 colorFilter = colorFilter,
+                                readerBg = readerBg,
                                 onToggleChrome = toggleChrome,
                                 onUserScroll = hideChrome,
                                 onEdge = onEdge,

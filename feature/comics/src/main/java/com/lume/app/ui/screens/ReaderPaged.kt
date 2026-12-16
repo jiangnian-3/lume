@@ -17,6 +17,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -72,6 +73,7 @@ internal fun PagedReader(
     pageTurns: MutableSharedFlow<Int>,
     pageSeeks: MutableSharedFlow<Int>,
     colorFilter: ColorFilter?,
+    readerBg: Color,
     onToggleChrome: () -> Unit,
     onUserScroll: () -> Unit,
     onEdge: (forward: Boolean) -> Unit,
@@ -215,6 +217,7 @@ internal fun PagedReader(
                     zoomEnabled = settings.doubleTapZoom,
                     guided = settings.guidedPanels,
                     highlight = if (settings.guidedPanels && itemKey != null) steps[itemKey]?.rect else null,
+                    panelBackdrop = readerBg,
                     instantDim = settings.eInk,
                     zoomState = zoom,
                     onTap = { x, w -> tap(x, w) },

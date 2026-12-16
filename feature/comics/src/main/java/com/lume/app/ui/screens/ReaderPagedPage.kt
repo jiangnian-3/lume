@@ -50,9 +50,12 @@ import com.lume.app.domain.page.PageFit
 import com.lume.app.domain.page.PageRect
 import com.lume.app.ui.components.placedAt
 import com.lume.app.ui.theme.AppColors
+import me.saket.telephoto.ExperimentalTelephotoApi
 import me.saket.telephoto.zoomable.DoubleClickToZoomListener
 import me.saket.telephoto.zoomable.EnabledZoomGestures
 import me.saket.telephoto.zoomable.ZoomableState
+import me.saket.telephoto.zoomable.spatial.CoordinateSpace
+import me.saket.telephoto.zoomable.spatial.CoordinateSpace.Companion.Viewport
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
 import me.saket.telephoto.zoomable.zoomable
@@ -150,9 +153,11 @@ internal fun PagedPageImage(
     zoomEnabled: Boolean,
     /** Guided panel view moves [zoomState] even when the zoom gestures are off. */
     guided: Boolean,
-    /** Guided view: the panel in focus (fractions of the page); the rest of the screen is dimmed. */
+    /** Guided view: the panel in focus (fractions of the page); the rest is covered. */
     highlight: PageRect?,
-    /** The dim comes and goes without a fade (e-ink). */
+    /** Background used outside the selected panel, hiding adjacent frames completely. */
+    panelBackdrop: Color,
+    /** The transition may be disabled for e-ink. */
     instantDim: Boolean,
     /** The page's zoom, hoisted so guided panel view can move it. */
     zoomState: ZoomableState,
@@ -187,7 +192,7 @@ internal fun PagedPageImage(
                     DoubleClickToZoomListener { _, _ -> }
                 },
             )
-            if (guided) PanelSpotlight(zoomState, highlight, instantDim)
+            if (guided) PanelSpotlight(zoomState, highlight, panelBackdrop, instantDim)
         } else {
             // No zoom: a plain image, and single taps fire at once (no wait for a double tap).
             val currentTap by rememberUpdatedState(onTap)
@@ -208,45 +213,63 @@ internal fun PagedPageImage(
 }
 
 /**
- * Dims the screen around [panel] (fractions of the page). The hole follows the page's live zoom
- * and pan, so it stays on the panel while the zoom animates and when the reader pinches or pans.
- * Draws only: taps pass through to the page.
+ * Covers everything outside [panel] with the reader backdrop, hiding adjacent frames. The hole
+ * follows the page's live zoom and pan and draws without intercepting taps.
  */
+internal fun panelBoundsInViewport(panel: PageRect, imageBounds: Rect): Rect = Rect(
+    left = imageBounds.left + panel.left * imageBounds.width,
+    top = imageBounds.top + panel.top * imageBounds.height,
+    right = imageBounds.left + panel.right * imageBounds.width,
+    bottom = imageBounds.top + panel.bottom * imageBounds.height,
+)
+
+/**
+ * Covers the full page outside [panel] with the reader backdrop. The full, unclipped Telephoto
+ * content bounds are required: the clipped legacy bounds shift the spotlight after zoom and can
+ * dim the selected frame itself. An opaque backdrop also prevents adjacent panels from peeking.
+ */
+@OptIn(ExperimentalTelephotoApi::class)
 @Composable
-private fun PanelSpotlight(zoomState: ZoomableState, panel: PageRect?, instant: Boolean) {
+private fun PanelSpotlight(
+    zoomState: ZoomableState,
+    panel: PageRect?,
+    backdrop: Color,
+    instant: Boolean,
+) {
     val strength by animateFloatAsState(
         targetValue = if (panel != null) 1f else 0f,
         animationSpec = if (instant) snap() else tween(SPOTLIGHT_FADE_MS),
         label = "panelSpotlight",
     )
-    // The last panel stays the hole while the dim fades out.
+    // The last panel remains the hole while the backdrop fades out.
     val last = remember { arrayOfNulls<PageRect>(1) }
     if (panel != null) last[0] = panel
     val hole = panel ?: last[0]
     val padding = with(LocalDensity.current) { SPOTLIGHT_PADDING.toPx() }
     Canvas(Modifier.fillMaxSize()) {
         if (strength <= 0f || hole == null) return@Canvas
-        // The page's bounds after zoom and pan, in this viewport's pixels.
-        @Suppress("DEPRECATION")
-        val page = zoomState.transformedContentBounds
+        val page = with(zoomState.coordinateSystem) {
+            contentBounds(clipToViewport = false).rectIn(CoordinateSpace.Viewport)
+        }
         if (page.isEmpty) return@Canvas
-        val cut = Rect(
-            page.left + hole.left * page.width - padding,
-            page.top + hole.top * page.height - padding,
-            page.left + hole.right * page.width + padding,
-            page.top + hole.bottom * page.height + padding,
-        )
+        val cut = panelBoundsInViewport(hole, page).let { frame ->
+            Rect(
+                frame.left - padding,
+                frame.top - padding,
+                frame.right + padding,
+                frame.bottom + padding,
+            )
+        }
         val scrim = Path().apply {
             fillType = PathFillType.EvenOdd
             addRect(Rect(Offset.Zero, size))
             addRect(cut)
         }
-        drawPath(scrim, Color.Black.copy(alpha = SPOTLIGHT_ALPHA * strength))
+        drawPath(scrim, backdrop.copy(alpha = strength))
     }
 }
 
-/** How dark the screen gets around the panel in focus. */
-private const val SPOTLIGHT_ALPHA = 0.7f
+/** Duration for the selected-panel outline transition. */
 private const val SPOTLIGHT_FADE_MS = 220
 private val SPOTLIGHT_PADDING = 4.dp
 

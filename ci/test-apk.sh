@@ -16,6 +16,9 @@ SETTINGS_REGEX='^(设置|Settings)$'
 READ_REGEX='^(阅读|Read)$'
 WEBTOON_REGEX='^(条漫|Webtoon)$'
 PAGED_REGEX='^(从右向左|RTL)$'
+TAP_ZONES_REGEX='^(点按左右边缘翻页|Tap left / right edge to turn pages)$'
+PAGED_READING_RTL=0
+PAGED_TAP_ZONES=0
 FRAME_COUNT="${FRAME_COUNT:-6}"
 CURRENT_XML="evidence/current-ui.xml"
 APK=""
@@ -39,7 +42,7 @@ capture() {
   mkdir -p "$dir"
   adb exec-out screencap -p > "$dir/$tag.png"
   dump_ui "$dir/$tag.xml"
-  python3 ci/ui_tree.py list "$dir/$tag.xml" --package "$PACKAGE_NAME" > "$dir/$tag.ui-summary.txt"
+  python3 ci/ui_tree.py list "$dir/$tag.xml" --package "$PACKAGE_NAME" | tee "$dir/$tag.ui-summary.txt"
   adb logcat -d -v threadtime > "$dir/$tag.logcat.txt"
   test -s "$dir/$tag.png"
   test -s "$dir/$tag.xml"
@@ -181,26 +184,28 @@ tap_root_center() {
 }
 
 tap_paged_forward_from_ui_bounds() {
-  # Test configuration selects RTL. In the paged reader, the left third is the forward
-  # navigation zone; the center third only toggles chrome and is not a page-advance gesture.
+  # Follow the actual selected reading direction; keep the point inside the accessibility bounds.
   dump_ui "$CURRENT_XML"
   local info x y bounds
   info="$(python3 ci/ui_tree.py root "$CURRENT_XML" --package "$PACKAGE_NAME")" || fail "cannot derive paged forward tap bounds"
   bounds="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bounds"])' <<< "$info")"
-  read -r x y < <(python3 - "$bounds" <<'PY'
+  read -r x y < <(python3 - "$bounds" "$PAGED_READING_RTL" <<'PY'
 import re,sys
 m=re.fullmatch(r'\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]',sys.argv[1])
 if not m: raise SystemExit('invalid app bounds: '+sys.argv[1])
-x1,y1,x2,y2=map(int,m.groups())
-width=x2-x1;height=y2-y1
+x1,y1,x2,y2=map(int,m.groups()); width=x2-x1; height=y2-y1
 if width<3 or height<3: raise SystemExit('degenerate app bounds')
-# Stay away from the Android back-gesture edge, but remain securely inside RTL's left third.
-print(x1+max(24,width//10), y1+height//2)
+inset=max(40,width//8)
+x=x1+inset if sys.argv[2]=='1' else x2-inset
+if width >= 120 and not ((x < x1+width//3) if sys.argv[2]=='1' else (x > x2-width//3)):
+    raise SystemExit('forward coordinate is outside the expected outer tap third')
+print(x,y1+height//2)
 PY
-) || fail "could not derive RTL tap coordinates from UI bounds"
-  echo "TAP paged-RTL-forward=($x,$y) derived-from=$bounds source=UIAutomator-largest-app-node"
+) || fail "could not derive paged forward tap from current UI bounds"
+  echo "TAP paged-forward=($x,$y) rtl=$PAGED_READING_RTL tapZones=$PAGED_TAP_ZONES derived-from=$bounds"
   adb shell input tap "$x" "$y"
 }
+
 
 tap_guided_step() {
   local mode="$1"
@@ -250,6 +255,30 @@ configure_guided_mode() {
   tap_regex "$SETTINGS_REGEX" "reader settings"
   wait_for_regex '^(阅读模式|Reading mode)$' 30 "reader settings sheet"
   tap_regex "$mode_regex" "$label mode"
+  dump_ui "$CURRENT_XML"
+  local mode_info mode_selected
+  mode_info="$(json_point "$CURRENT_XML" --regex "$mode_regex")" || fail "cannot read selected state for $label mode"
+  mode_selected="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("selected"))' <<< "$mode_info")"
+  if [[ "$mode_selected" != "true" ]]; then
+    fail "$label mode did not expose selected=true after its selector was tapped (selected=$mode_selected)"
+  fi
+  if [[ "$label" == "paged" ]]; then
+    if [[ "$mode_regex" == "$PAGED_REGEX" ]]; then PAGED_READING_RTL=1; else PAGED_READING_RTL=0; fi
+    ensure_visible_regex "$TAP_ZONES_REGEX" "paged tap-zone switch"
+    local zones_info zones_checked
+    zones_info="$(json_point "$CURRENT_XML" --regex "$TAP_ZONES_REGEX")" || fail "cannot read paged tap-zone switch state"
+    zones_checked="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("checked"))' <<< "$zones_info")"
+    if [[ "$zones_checked" == "false" ]]; then
+      tap_regex "$TAP_ZONES_REGEX" "enable edge tap zones for paging"
+      dump_ui "$CURRENT_XML"
+      zones_info="$(json_point "$CURRENT_XML" --regex "$TAP_ZONES_REGEX")" || fail "cannot re-read paged tap-zone switch"
+      zones_checked="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("checked"))' <<< "$zones_info")"
+    fi
+    [[ "$zones_checked" == "true" ]] || fail "paged edge tap zones must be enabled for this forward-tap test (checked=$zones_checked)"
+    PAGED_TAP_ZONES=1
+    echo "PAGED_NAV_CONFIG rtl=$PAGED_READING_RTL tapZones=$PAGED_TAP_ZONES modeNode=$mode_info tapZoneNode=$zones_info"
+    capture "paged-navigation-settings"
+  fi
   ensure_visible_regex "$GUIDED_REGEX" "guided panel switch"
   tap_regex "$GUIDED_REGEX" "enable guided panels"
   capture "$label-settings"
@@ -371,7 +400,7 @@ if [[ "$actual_frames" -ne "$expected_frames" ]]; then
   fail "expected $expected_frames frame PNGs with matching UI/logcat, found $actual_frames"
 fi
 for image in evidence/frames/*-frame-*.png; do
-  if [ ! -s "${image%.png}.xml" ] || [ ! -s "${image%.png}.logcat.txt" ]; then
+  if [ ! -s "${image%.png}.xml" ] || [ ! -s "${image%.png}.ui-summary.txt" ] || [ ! -s "${image%.png}.logcat.txt" ]; then
     fail "frame evidence incomplete for $image"
   fi
 done
