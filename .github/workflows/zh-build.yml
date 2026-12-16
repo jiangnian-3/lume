@@ -21,7 +21,16 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
       - name: Run source schema and comics unit tests
-        run: ./gradlew --no-configuration-cache :core:model:test :core:data:testDebugUnitTest :feature:comics:testDebugUnitTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          tasks=(--no-configuration-cache :core:model:test :core:data:testDebugUnitTest :feature:comics:testDebugUnitTest)
+          if ./gradlew "${tasks[@]}" --stacktrace; then
+            exit 0
+          fi
+          echo "Initial Gradle resolution/build attempt failed; retrying once with refreshed dependency metadata."
+          sleep 20
+          ./gradlew "${tasks[@]}" --refresh-dependencies --stacktrace
       - name: Build manga release APK
         run: ./gradlew --no-configuration-cache :app:assembleMangaRelease
       - uses: actions/upload-artifact@v7
@@ -106,8 +115,14 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          screenshots=(evidence/frames/*-frame-*.png evidence/states/final.png)
+          mkdir -p evidence/frames evidence/states
+          candidates=(evidence/frames/*-frame-*.png evidence/states/final.png)
+          screenshots=()
+          for screenshot in "${candidates[@]}"; do
+            [[ -f "$screenshot" ]] && screenshots+=("$screenshot")
+          done
           if ((${#screenshots[@]} == 0)); then
+            echo "No emulator images were produced before the job failed." > evidence/NO-EMULATOR-EVIDENCE.txt
             echo "VISUAL_REVIEW_NO_IMAGES"
             exit 0
           fi
