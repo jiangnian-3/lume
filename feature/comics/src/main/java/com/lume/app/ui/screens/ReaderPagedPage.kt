@@ -1,5 +1,6 @@
 package com.lume.app.ui.screens
 
+import android.util.Log
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -246,6 +247,7 @@ private fun PanelSpotlight(
     if (panel != null) last[0] = panel
     val hole = panel ?: last[0]
     val padding = with(LocalDensity.current) { SPOTLIGHT_PADDING.toPx() }
+    val lastDebugSnapshot = remember { arrayOfNulls<String>(1) }
     Canvas(Modifier.fillMaxSize()) {
         if (strength <= 0f || hole == null) return@Canvas
         val page = with(zoomState.coordinateSystem) {
@@ -264,6 +266,14 @@ private fun PanelSpotlight(
             fillType = PathFillType.EvenOdd
             addRect(Rect(Offset.Zero, size))
             addRect(cut)
+        }
+        if (!zoomState.isAnimationRunning && strength >= 0.99f) {
+            val transform = zoomState.contentTransformation
+            val snapshot = "page=$page hole=$hole cut=$cut viewport=$size scale=${transform.scale} offset=${transform.offset} content=${transform.contentSize}"
+            if (lastDebugSnapshot[0] != snapshot) {
+                Log.d("PanelSpotlight", snapshot)
+                lastDebugSnapshot[0] = snapshot
+            }
         }
         drawPath(scrim, backdrop.copy(alpha = strength))
     }
