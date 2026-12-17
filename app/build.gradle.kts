@@ -91,8 +91,7 @@ dependencies {
     // Each build ships only the code of its own modes.
     "fullImplementation"(project(":feature:comics"))
     "mangaImplementation"(project(":feature:comics"))
-    // JMComic's published POM pins okhttp-urlconnection 4.12.0; keep its JavaNetCookieJar
-    // binary-compatible with the app's OkHttp 5.x runtime.
+    // Keep the app-wide OkHttp modules on JMComic's binary-compatible 4.12 line.
     "fullImplementation"(libs.okhttp.urlconnection)
     "mangaImplementation"(libs.okhttp.urlconnection)
     "fullImplementation"(project(":feature:novel"))
