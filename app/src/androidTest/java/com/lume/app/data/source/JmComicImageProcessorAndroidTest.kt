@@ -11,7 +11,8 @@ import java.util.ServiceLoader
 class JmComicImageProcessorAndroidTest {
     @Test
     fun androidSupportRegistersTheOnlyImageProcessorProvider() {
-        val service = Class.forName("io.github.jukomu.jmcomic.core.image.spi.ImageProcessor")
+        @Suppress("UNCHECKED_CAST")
+        val service = Class.forName("io.github.jukomu.jmcomic.core.image.spi.ImageProcessor") as Class<Any>
         val providers = ServiceLoader.load(service).map { it.javaClass.name }.toList()
 
         assertEquals(

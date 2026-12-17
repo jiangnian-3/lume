@@ -191,7 +191,7 @@ class GenericSourceEngine private constructor(
         // A pack may declare a fixed API origin different from its page base. Dynamic values
         // never add an origin: `{id}`, `{chapterId}`, and `{url}` cannot redirect credentials or
         // cookies to a host supplied by a source response.
-        val normalized = Regex("\\{[A-Za-z]+}").replace(template, "placeholder")
+        val normalized = Regex("\\{[A-Za-z]+\\}").replace(template, "placeholder")
         runCatching { URI(normalized) }.getOrNull()?.takeIf { it.host != null }?.let(::add)
     }
 
@@ -266,7 +266,7 @@ class GenericSourceEngine private constructor(
     }
 
     private fun substitute(template: String, values: Map<String, String>, encodeQuery: Boolean): String =
-        Regex("\\{([A-Za-z]+)}").replace(template) { match ->
+        Regex("\\{([A-Za-z]+)\\}").replace(template) { match ->
             val key = match.groupValues[1]
             val value = values[key] ?: throw SourceFetchException("${manifest.name}: unknown URL placeholder {$key}")
             if (value.any { Character.isISOControl(it) } || value.split('/', '\\').any { it == ".." }) {
@@ -420,11 +420,11 @@ data class GenericPackSpec(
 
         private fun validatePlaceholders(endpoint: GenericEndpointSpec, field: String) {
             fun validate(text: String) {
-                Regex("\\{([^{}]+)}").findAll(text).forEach { match ->
+                Regex("\\{([^{}]+)\\}").findAll(text).forEach { match ->
                     val placeholder = match.groupValues[1]
                     if (placeholder !in allowedPlaceholders) throw IllegalArgumentException("$field: unknown URL/body placeholder {$placeholder}")
                 }
-                if (Regex("\\{[^{}]*$|^[^{}]*}").containsMatchIn(text)) throw IllegalArgumentException("$field: unmatched placeholder brace")
+                if (Regex("\\{[^{}]*$|^[^{}]*\\}").containsMatchIn(text)) throw IllegalArgumentException("$field: unmatched placeholder brace")
             }
             validate(endpoint.url)
             endpoint.body.forEach { (key, value) -> validate(value) }
