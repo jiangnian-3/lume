@@ -82,8 +82,8 @@ class AppUpdater(
      * newest release whose tag starts with it, published apart from Lume and never marked latest.
      */
     private val tagPrefix: String? = null,
-    /** Android application id expected in the signed manifest (the optional add-on uses its own). */
-    private val packageName: String = BuildConfig.APPLICATION_ID,
+    /** Android application id expected in the signed manifest (the optional add-on passes its own). */
+    private val packageName: String = app.packageName,
     /** Installed package version code; the signed manifest version code is the rollback gate. */
     private val currentVersionCode: () -> Long = { BuildConfig.VERSION_CODE.toLong() },
 ) {
