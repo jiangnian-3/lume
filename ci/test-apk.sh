@@ -63,8 +63,8 @@ capture() {
   fi
   if [[ "$tag" == *-frame-* ]]; then
     python3 ci/validate_guided_frame.py "$dir/$tag.png" || fail "guided frame contains no verifiable artwork: $tag"
-    printf 'Filtered logcat: GuidedFrame, GuidedPanelCamera, PagedImageLoad, PanelSpotlight and all error priorities.\n' > "$dir/$tag.logcat.txt"
-    adb logcat -d -v threadtime -s GuidedFrame:D GuidedPanelCamera:D PagedImageLoad:D PanelSpotlight:D '*:E' >> "$dir/$tag.logcat.txt"
+    printf 'Filtered logcat: GuidedFrame, GuidedPanelCamera, PagedGuidedReset, PagedImageLoad, PanelSpotlight and all error priorities.\n' > "$dir/$tag.logcat.txt"
+    adb logcat -d -v threadtime -s GuidedFrame:D GuidedPanelCamera:D PagedGuidedReset:D PagedImageLoad:D PanelSpotlight:D '*:E' >> "$dir/$tag.logcat.txt"
   else
     adb logcat -d -v threadtime > "$dir/$tag.logcat.txt"
   fi

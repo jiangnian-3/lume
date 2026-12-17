@@ -8,6 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.max
+import kotlin.math.min
 
 class ReaderWebtoonPanelsTest {
     @Test
@@ -191,6 +192,9 @@ class ReaderWebtoonPanelsTest {
             guidedPanelScale(PageRect.Full, 1_000f, 2_000f, 1_000f, 1_000f),
             0.001f,
         )
+        val resetToWholePage = guidedPanelScale(PageRect.Full, 1_200f, 1_907f, 320f, 460f)
+        assertTrue("page reset must restore the fitted whole page, not minZoom", resetToWholePage > GUIDED_PANEL_MIN_SCALE)
+        assertEquals(0.94f * min(320f / 1_200f, 460f / 1_907f), resetToWholePage, 0.001f)
         assertTrue("automatic zoom must not exceed its cap", small <= GUIDED_PANEL_MAX_SCALE * 0.94f + 0.001f)
     }
 

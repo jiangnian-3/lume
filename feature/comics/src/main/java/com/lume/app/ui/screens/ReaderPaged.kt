@@ -134,10 +134,10 @@ internal fun PagedReader(
                 val guided = vm.settings.guidedPanels
                 if (left != null && left != key) {
                     steps.remove(left)
-                    if (guided) zoomStates[left]?.let { interruptible { it.resetZoom(withAnimation = false) } }
+                    if (guided) zoomStates[left]?.let { interruptible { it.resetGuidedPageView() } }
                 }
                 if (guided && key != null && steps[key] == null) {
-                    zoomStates[key]?.let { interruptible { it.resetZoom(withAnimation = false) } }
+                    zoomStates[key]?.let { interruptible { it.resetGuidedPageView() } }
                 }
             }
     }
@@ -158,7 +158,7 @@ internal fun PagedReader(
                 if (target != wanted) onEdge(delta > 0)
                 if (key != null && vm.settings.guidedPanels) {
                     steps.remove(key)
-                    zoomStates[key]?.resetZoom(withAnimation = false)
+                    zoomStates[key]?.resetGuidedPageView()
                 }
                 if (vm.settings.eInk) pagerState.scrollToPage(target) else pagerState.animateScrollToPage(target)
             }
@@ -349,7 +349,7 @@ private suspend fun stepPanel(
         }
         next == -1 -> {
             steps.remove(key)
-            if (animate) zoom.resetZoom() else zoom.resetZoom(withAnimation = false)
+            if (animate) zoom.resetGuidedPageView(animate = true) else zoom.resetGuidedPageView()
             true
         }
         else -> {
@@ -374,4 +374,17 @@ private fun ZoomableState.panelMove(panel: PageRect): Pair<Float, ZoomFocalPoint
 
     val centre = Offset((panel.left + panel.width / 2f) * content.width, (panel.top + panel.height / 2f) * content.height)
     return target to ZoomFocalPoint.moveToViewportCenter(SpatialOffset(centre, CoordinateSpace.ZoomableContent))
+}
+
+/** Reset a guided page to its contained whole-page framing; resetZoom() goes to the tiny minZoom. */
+@OptIn(ExperimentalTelephotoApi::class)
+private suspend fun ZoomableState.resetGuidedPageView(animate: Boolean = false) {
+    val move = panelMove(PageRect.Full) ?: return
+    val animation = if (animate) {
+        tween(GUIDED_PANEL_CAMERA_ANIMATION_MS, easing = Motion.EmphasizedDecelerate)
+    } else {
+        snap()
+    }
+    zoomTo(move.first, move.second, animationSpec = animation)
+    Log.d("PagedGuidedReset", "scale=${move.first} minimum=${GUIDED_PANEL_MIN_SCALE} animate=$animate")
 }
