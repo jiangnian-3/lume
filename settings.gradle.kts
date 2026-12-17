@@ -1,6 +1,15 @@
 @file:Suppress("UnstableApiUsage") // dependencyResolutionManagement / RepositoriesMode still @Incubating
 
 pluginManagement {
+    resolutionStrategy {
+        eachPlugin {
+            // AGP 9.x marker lookup can fail on otherwise healthy Google Maven access in CI.
+            // Resolve the first-party Android plugin IDs directly to AGP's implementation module.
+            if (requested.id.id in setOf("com.android.application", "com.android.library", "com.android.test")) {
+                useModule("com.android.tools.build:gradle:${requested.version}")
+            }
+        }
+    }
     repositories {
         gradlePluginPortal()
         google()
