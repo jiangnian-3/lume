@@ -53,7 +53,12 @@ capture() {
   mkdir -p "$dir"
   adb exec-out screencap -p > "$dir/$tag.png"
   dump_ui "$dir/$tag.xml" || fail "could not capture a fresh UI hierarchy for $tag"
-  python3 ci/ui_tree.py list "$dir/$tag.xml" --package "$PACKAGE_NAME" | tee "$dir/$tag.ui-summary.txt"
+  if ! python3 ci/ui_tree.py list "$dir/$tag.xml" --package "$PACKAGE_NAME" > "$dir/$tag.ui-summary.txt"; then
+    fail "could not summarize the captured UI hierarchy for $tag"
+  fi
+  if [[ ! -s "$dir/$tag.ui-summary.txt" ]]; then
+    printf 'NO_VISIBLE_SEMANTIC_NODES package=%s; raw UI hierarchy is in %s.xml\n' "$PACKAGE_NAME" "$tag" > "$dir/$tag.ui-summary.txt"
+  fi
   if [[ "$tag" == *-frame-* ]]; then
     printf 'Filtered logcat: GuidedFrame, GuidedPanelCamera, PagedImageLoad, PanelSpotlight and all error priorities.\n' > "$dir/$tag.logcat.txt"
     adb logcat -d -v threadtime -s GuidedFrame:D GuidedPanelCamera:D PagedImageLoad:D PanelSpotlight:D '*:E' >> "$dir/$tag.logcat.txt"
