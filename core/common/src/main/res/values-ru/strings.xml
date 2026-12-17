@@ -332,6 +332,7 @@
     <string name="server_username">Имя пользователя</string>
     <string name="server_password">Пароль</string>
     <string name="server_apikey">Ключ API</string>
+    <string name="pica_credentials_required">Введите имя пользователя или электронную почту и пароль.</string>
     <string name="server_signin_optional">Оставьте пустым, если серверу не нужен вход. Данные для входа хранятся на устройстве в зашифрованном виде.</string>
     <string name="server_signin_keep">Оставьте пустым, чтобы сохранить текущие данные для входа. Если вы меняете хост, порт или http/https, введите их заново.</string>
     <string name="server_error_reenter">Адрес теперь указывает на другой сервер. Введите пароль или ключ API заново: сохранённые данные не отправляются на другой адрес.</string>
@@ -719,6 +720,11 @@
     <string name="source_settings_saved">Настройки сохранены</string>
     <string name="source_action_browse">Открыть каталог</string>
     <string name="source_action_settings">Настройки</string>
+    <string name="source_action_credentials">Данные аккаунта</string>
+    <string name="pica_credentials_title">Аккаунт %1$s</string>
+    <string name="pica_credentials_hint">Данные входа зашифрованы Android Keystore и хранятся отдельно от настроек источника. Оставьте пароль пустым, чтобы сохранить пароль для того же имени пользователя. Pica войдёт при следующем просмотре каталога.</string>
+    <string name="pica_credentials_saved">Данные аккаунта Pica сохранены в зашифрованном виде.</string>
+    <string name="pica_credentials_cleared">Данные аккаунта Pica удалены.</string>
     <string name="source_action_import_bookmarks">Импорт закладок</string>
     <string name="source_bookmarks_done">Закладки %1$s. Добавлено: %2$d · уже в библиотеке: %3$d · папок-категорий: %4$d · прогресс у тайтлов: %5$d</string>
     <plurals name="source_bookmarks_progress_missed">

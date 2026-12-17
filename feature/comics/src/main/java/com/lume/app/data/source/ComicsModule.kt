@@ -27,5 +27,9 @@ object ComicsModule : ContentModule {
         SourceEngines.MANGABUFF to { m, d -> MangaBuffEngine(m, d.http) },
         SourceEngines.INKSTORY to { m, d -> InkStoryEngine(m, d.http) },
         SourceEngines.COMX to { m, d -> ComXEngine(m, d.http) },
+        SourceEngines.JMCOMIC to { m, _ -> JmComicEngine(m) },
+        SourceEngines.PICACOMIC to { m, d -> PicaComicEngine(m, d.serverCredentials) },
+        SourceEngines.COPYMANGA to { m, d -> CopyMangaEngine(m, d.http) },
+        SourceEngines.WNACG to { m, d -> WnacgEngine(m, d.http) },
     )
 }

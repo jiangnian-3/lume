@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "jmcomic",
+  "name": "禁漫天堂",
+  "version": "1.0.0",
+  "engine": "jmcomic",
+  "baseUrl": "https://jmcomicgo.org",
+  "mediaKind": "comics",
+  "language": "zh",
+  "nsfw": true,
+  "engineConfig": {}
+}

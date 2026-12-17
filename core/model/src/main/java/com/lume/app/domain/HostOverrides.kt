@@ -12,8 +12,13 @@ import java.net.URI
  * [HostEntry.imageHosts]. Headers, sign-in and engines never come from this file.
  */
 @Serializable
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 data class HostsFile(
     val schemaVersion: Int = 1,
+    /** Monotonic signed address-document generation; unrelated to schemaVersion. */
+    val configVersion: Long = 0,
+    val issuedAt: Long = 0,
+    val expiresAt: Long = Long.MAX_VALUE,
     /** Keyed by source id (`mangalib`) or by engine (`libsocial`, for every source of that engine). */
     val sources: Map<String, HostEntry> = emptyMap(),
     /** A host that fails to answer, and the hosts to try instead, in order. */
@@ -43,7 +48,7 @@ object HostOverrides {
 
     /** Keeps only the parts of [file] that are safe to use. */
     fun sanitize(file: HostsFile, signIn: (key: String) -> Boolean = { false }): HostsFile {
-        if (file.schemaVersion > SCHEMA) return HostsFile()
+        if (file.schemaVersion !in 1..SCHEMA) return HostsFile()
         val sources = file.sources.mapNotNull { (key, entry) ->
             if (key.isBlank() || key.length > 64) return@mapNotNull null
             val trusted = signIn(key)
@@ -62,20 +67,33 @@ object HostOverrides {
             }.take(4)
             if (acceptableHost(host) && alts.isNotEmpty()) host.lowercase() to alts.map { it.lowercase() } else null
         }.toMap()
-        return HostsFile(file.schemaVersion, sources, fallbacks)
+        return HostsFile(
+            schemaVersion = file.schemaVersion,
+            configVersion = file.configVersion,
+            issuedAt = file.issuedAt,
+            expiresAt = file.expiresAt,
+            sources = sources,
+            fallbacks = fallbacks,
+        )
     }
 
     /** True when [url] is https with a plain host; a sign-in source is also held to the trusted domains. */
     fun acceptableUrl(url: String, signIn: Boolean): Boolean {
         val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
-        if (uri.scheme != "https" || uri.userInfo != null) return false
-        val host = uri.host ?: return false
+        if (uri.scheme?.equals("https", ignoreCase = true) != true || uri.userInfo != null || uri.port != -1 ||
+            uri.query != null || uri.fragment != null || uri.rawPath.orEmpty().split('/').any { it == ".." }
+        ) return false
+        val host = uri.host?.lowercase() ?: return false
         if (!acceptableHost(host)) return false
         return !signIn || rootDomain(host) in SIGN_IN_DOMAINS
     }
 
     fun acceptableHost(host: String): Boolean =
-        host.length in 4..253 && host.contains('.') && host.all { it.isLetterOrDigit() || it == '.' || it == '-' }
+        host.length in 4..253 && host.contains('.') && host == host.lowercase() &&
+            host.split('.').all { label -> label.isNotEmpty() && label.length <= 63 &&
+                label.firstOrNull()?.let { it.isLetterOrDigit() } == true &&
+                label.lastOrNull()?.let { it.isLetterOrDigit() } == true &&
+                label.all { it.isLetterOrDigit() || it == '-' } }
 
     fun rootDomain(host: String): String = host.lowercase().split('.').takeLast(2).joinToString(".")
 

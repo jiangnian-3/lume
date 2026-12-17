@@ -9,8 +9,11 @@ import com.lume.app.data.local.archive.ArchiveReaders
 import com.lume.app.data.db.DownloadEntity
 import com.lume.app.data.db.LibraryDao
 import com.lume.app.data.network.AppHttp
+import com.lume.app.data.network.ImageReferers
 import com.lume.app.data.offline.OfflineTitleCache
 import com.lume.app.data.source.SourceRegistry
+import com.lume.app.data.source.NativeSourceImageUrls
+import com.lume.app.data.source.SourceImageBytes
 import com.lume.app.data.ArchiveCache
 import com.lume.app.domain.CatalogSource
 import com.lume.app.domain.requireComic
@@ -78,6 +81,7 @@ class DownloadStore(
     private val http: AppHttp,
     private val prefs: AppPreferences? = null,
     val saf: SafStorage = SafStorage(context),
+    private val imageReferers: ImageReferers? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val progressMap = ConcurrentHashMap<String, Float>()
@@ -701,19 +705,42 @@ class DownloadStore(
                         permits.withPermit {
                             currentCoroutineContext().ensureActive()
                             val url = page.imageUrl
-                            val bytes = if (isContentUri(url)) {
-                                saf.open(Uri.parse(url))?.use { it.readBytes() } ?: throw SourceFetchException("Can't read $url")
-                            } else if (url.startsWith("/") || (!url.startsWith("http") && File(url).exists())) {
-                                File(url).readBytes()
-                            } else {
-                                http.getBytes(
-                                    URI(url),
-                                    source = pageSource.manifest,
-                                    headers = mapOf(
+                            val nativeRequest = NativeSourceImageUrls.parseImage(url)
+                            val bytes = when {
+                                url.startsWith("lume-source-image:", ignoreCase = true) -> {
+                                    val request = nativeRequest
+                                        ?: throw SourceFetchException("${pageSource.manifest.name}: invalid native image address")
+                                    if (request.sourceId != pageSource.manifest.id) {
+                                        throw SourceFetchException("${pageSource.manifest.name}: image source mismatch")
+                                    }
+                                    (pageSource as? SourceImageBytes)?.fetchImageBytes(request)
+                                        ?: throw SourceFetchException("${pageSource.manifest.name}: image provider unavailable")
+                                }
+                                isContentUri(url) -> {
+                                    saf.open(Uri.parse(url))?.use { it.readBytes() }
+                                        ?: throw SourceFetchException("Can't read $url")
+                                }
+                                url.startsWith("/") || (!url.startsWith("http") && File(url).exists()) -> File(url).readBytes()
+                                else -> {
+                                    val uri = URI(url)
+                                    val generic = pageSource.manifest.engine == "generic"
+                                    val fallbackReferer = if (generic) null else referer
+                                    val headers = imageReferers?.requestHeadersForImage(
+                                        url,
+                                        "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                                        fallbackReferer,
+                                    )?.takeIf { it.isNotEmpty() } ?: mapOf(
                                         "Referer" to referer,
                                         "Accept" to "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-                                    ),
-                                )
+                                    )
+                                    val requestSource = if (generic) pageSource.manifest.copy(headers = emptyMap()) else pageSource.manifest
+                                    http.getBytes(
+                                        uri,
+                                        source = requestSource,
+                                        headers = headers,
+                                        scopeHeadersToHost = generic,
+                                    )
+                                }
                             }
                             val ext = ImageBytes.extension(bytes)
                                 ?: throw SourceFetchException(context.getString(R.string.error_page_not_image, i + 1))

@@ -12,7 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -24,7 +24,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tasks=(--no-configuration-cache :core:model:test :core:data:testDebugUnitTest :feature:comics:testDebugUnitTest)
+          python3 -m unittest discover -s tools -p 'test_*.py'
+          python3 tools/verify_hosts_signature.py
+          tasks=(--no-configuration-cache :core:model:test :core:data:testDebugUnitTest :feature:comics:testDebugUnitTest :feature:novel:testDebugUnitTest)
           if ./gradlew "${tasks[@]}" --stacktrace; then
             exit 0
           fi
@@ -107,7 +109,21 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: bash ci/test-apk.sh
+          script: |
+            ./gradlew --no-configuration-cache :app:connectedMangaDebugAndroidTest
+            adb uninstall com.lume.app >/dev/null 2>&1 || true
+            bash ci/test-apk.sh
+
+      - name: Install and test generic Baozi source on API 33
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash ci/test-generic-source.sh
 
       - name: Emit original PNG previews for visual audit
         if: always()
@@ -116,7 +132,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           mkdir -p evidence/frames evidence/states
-          candidates=(evidence/frames/*-frame-*.png evidence/states/baozi-popular-cover.png evidence/states/final.png)
+          candidates=(evidence/frames/*-frame-*.png evidence/states/baozi-popular-cover.png evidence/states/final.png evidence/generic-source/catalog.png evidence/generic-source/title-details.png evidence/generic-source/reader.png)
           screenshots=()
           for screenshot in "${candidates[@]}"; do
             [[ -f "$screenshot" ]] && screenshots+=("$screenshot")
@@ -142,5 +158,7 @@ jobs:
           path: |
             evidence/
             app/build/outputs/apk/manga/release/*.apk
+            app/build/outputs/androidTest-results/connected/**
+            app/build/reports/androidTests/connected/**
           if-no-files-found: error
           retention-days: 14

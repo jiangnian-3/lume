@@ -1,5 +1,8 @@
 {
   "schemaVersion": 1,
+  "configVersion": 1,
+  "issuedAt": 1797515388,
+  "expiresAt": 1829051388,
   "sources": {
     "libsocial": { "apiBase": "https://api.lib.social/api" },
     "ranobelib": { "apiBase": "https://api.lib.social/api" }

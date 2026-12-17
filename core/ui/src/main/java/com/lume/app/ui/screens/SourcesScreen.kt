@@ -213,6 +213,7 @@ fun SourcesScreen(nav: NavHostController) {
                         removable = vm.isRemovable(id),
                         isServer = vm.isServer(id),
                         onEditServer = { vm.startEditServer(id) },
+                        onPicaCredentials = if (vm.isPicaComic(id)) ({ vm.startPicaCredentials(id) }) else null,
                         loggedIn = token != null,
                         showLogin = isLib,
                         hasSettings = source.settings().isNotEmpty(),
@@ -256,6 +257,15 @@ fun SourcesScreen(nav: NavHostController) {
                 if (needs) localNetworkPermission.launch(LOCAL_NETWORK_PERMISSION) else vm.saveServer()
             },
             onDismiss = vm::dismissServerDialog,
+        )
+    }
+
+    vm.picaCredentialDraft?.let { draft ->
+        PicaCredentialsDialog(
+            draft = draft,
+            onSave = vm::savePicaCredentials,
+            onClear = vm::clearPicaCredentials,
+            onDismiss = vm::dismissPicaCredentials,
         )
     }
 
@@ -664,6 +674,7 @@ private fun CatalogSourceRow(
     onRemove: () -> Unit,
     onLogin: () -> Unit,
     onLogout: () -> Unit,
+    onPicaCredentials: (() -> Unit)? = null,
     /** Shown in the menu for a signed-in Lib source. */
     onImportBookmarks: (() -> Unit)? = null,
     importingBookmarks: Boolean = false,
@@ -789,6 +800,13 @@ private fun CatalogSourceRow(
                     onClick = { pick(onEditServer) },
                 )
             }
+            if (onPicaCredentials != null) {
+                ActionSheetRow(
+                    icon = Icons.AutoMirrored.Outlined.Login,
+                    label = stringResource(R.string.source_action_credentials),
+                    onClick = { pick(onPicaCredentials) },
+                )
+            }
             if (hasSettings) {
                 ActionSheetRow(
                     icon = Icons.Outlined.Settings,
@@ -828,6 +846,56 @@ private fun CatalogSourceRow(
             }
         }
     }
+}
+
+@Composable
+private fun PicaCredentialsDialog(
+    draft: SourcesViewModel.PicaCredentialDraft,
+    onSave: () -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.pica_credentials_title, draft.sourceName)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    stringResource(R.string.pica_credentials_hint),
+                    color = AppColors.textSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(stringResource(R.string.pica_username_email), color = AppColors.textSecondary, fontSize = 13.sp)
+                ServerTextField(draft.username, { draft.username = it }, placeholder = stringResource(R.string.pica_username_email))
+                Text(
+                    stringResource(R.string.server_password),
+                    color = AppColors.textSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                ServerTextField(
+                    draft.password,
+                    { draft.password = it },
+                    secret = true,
+                    placeholder = if (draft.hasSavedCredentials) stringResource(R.string.pica_password_keep) else null,
+                )
+                draft.error?.let { Text(it, color = AppColors.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onSave, enabled = !draft.saving) { Text(stringResource(R.string.action_save)) }
+        },
+        dismissButton = {
+            Row {
+                if (draft.hasSavedCredentials) {
+                    TextButton(onClick = onClear, enabled = !draft.saving) { Text(stringResource(R.string.action_clear)) }
+                }
+                TextButton(onClick = onDismiss, enabled = !draft.saving) { Text(stringResource(R.string.action_cancel)) }
+            }
+        },
+    )
 }
 
 /** Edits one source's [settings]; [initial] holds the stored values (missing keys use defaults). */

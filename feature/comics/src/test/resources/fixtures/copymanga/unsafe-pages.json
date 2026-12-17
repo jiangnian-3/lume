@@ -1,0 +1,14 @@
+{
+  "chapter": {
+    "uuid": "chapter-unsafe-urls",
+    "contents": [
+      {"url": "javascript:alert(1)"},
+      {"url": "data:image/png;base64,AAAA"},
+      {"url": "file:///etc/passwd"},
+      {"url": "ftp://images.example.test/page.webp"},
+      {"url": "https://user:secret@images.example.test/private.webp"},
+      {"url": "//images.example.test/chapter/safe.webp"}
+    ],
+    "words": [0, 1, 2, 3, 4, 5]
+  }
+}

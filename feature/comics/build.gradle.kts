@@ -75,6 +75,9 @@ dependencies {
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.jsoup)
+    implementation(libs.jmcomic.core)
+    implementation(libs.jmcomic.android.support)
+    implementation(libs.picacomic.core)
     // Local files: CBR (junrar) and CB7 (commons-compress, xz for LZMA).
     implementation(libs.junrar)
     implementation(libs.commons.compress)

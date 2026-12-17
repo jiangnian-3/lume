@@ -23,36 +23,59 @@ class ReaderWebtoonPanelsTest {
     }
 
     @Test
-    fun widePanelsBecomeOverlappingViewportShapedStopsInReadingOrder() {
+    fun wideDetectedPanelsStayWholeAndUseContainFramingInsteadOfHorizontalSlices() {
         val panel = PageRect(0.04f, 0.1f, 0.96f, 0.5f)
-        val rtl = guidedPanelStops(
+        val stops = guidedPanelStops(
             panels = listOf(panel),
             pageAspect = 400f / 635f,
             viewportWidthPx = 320f,
             viewportHeightPx = 640f,
             order = PanelOrder.RightToLeft,
         )
-        assertTrue("a wide panel must be split into camera-sized stops", rtl.size > 1)
-        assertEquals(panel.right, rtl.first().right, 0.0001f)
-        assertEquals(panel.left, rtl.last().left, 0.0001f)
-        rtl.forEach { stop ->
-            assertEquals(panel.top, stop.top, 0f)
-            assertEquals(panel.bottom, stop.bottom, 0f)
-            assertTrue(stop.left >= panel.left && stop.right <= panel.right)
-            val aspect = (stop.width * (400f / 635f)) / stop.height
-            assertEquals(0.98f * (320f / 640f), aspect, 0.002f)
-        }
-        assertTrue("adjacent stops overlap so artwork/text isn't skipped", rtl.zipWithNext().all { (a, b) -> b.right > a.left })
-
-        val ltr = guidedPanelStops(
-            panels = listOf(panel),
-            pageAspect = 400f / 635f,
+        assertEquals("a detected panel is one semantic unit", listOf(panel), stops)
+        val camera = guidedPanelCamera(
+            panel = stops.single(),
+            pageLeftPx = 0f,
+            pageTopPx = 0f,
+            pageWidthPx = 400f,
+            pageHeightPx = 635f,
             viewportWidthPx = 320f,
             viewportHeightPx = 640f,
+        )
+        assertTrue(camera.panelOnScreen.left >= 0f)
+        assertTrue(camera.panelOnScreen.top >= 0f)
+        assertTrue(camera.panelOnScreen.right <= 320f)
+        assertTrue(camera.panelOnScreen.bottom <= 640f)
+        assertTrue(max(camera.panelOnScreen.width / 320f, camera.panelOnScreen.height / 640f) <= 0.94f + 0.003f)
+    }
+
+    @Test
+    fun subMinimumAdjacentCameraMovesAreMergedIntoOneCompleteFrame() {
+        val panels = listOf(
+            PageRect(0.10f, 0.10f, 0.12f, 0.20f),
+            PageRect(0.14f, 0.10f, 0.16f, 0.20f),
+        )
+        val stops = guidedPanelStops(panels, pageAspect = 0.6f, viewportWidthPx = 400f, viewportHeightPx = 800f, order = PanelOrder.LeftToRight)
+        assertEquals(listOf(PageRect(0.10f, 0.10f, 0.16f, 0.20f)), stops)
+
+        val distinct = guidedPanelStops(
+            listOf(PageRect(0.05f, 0.1f, 0.45f, 0.4f), PageRect(0.55f, 0.1f, 0.95f, 0.4f)),
+            pageAspect = 0.6f,
+            viewportWidthPx = 400f,
+            viewportHeightPx = 800f,
             order = PanelOrder.LeftToRight,
         )
-        assertEquals(panel.left, ltr.first().left, 0.0001f)
-        assertEquals(panel.right, ltr.last().right, 0.0001f)
+        assertEquals("a clearly different destination remains a separate step", 2, distinct.size)
+    }
+
+    @Test
+    fun fallbackTailShorterThanMinimumAdvanceStaysInOneFrame() {
+        val panels = fallbackPanelRects(pageHeightPx = 1_000f, viewportHeightPx = 1_000f, end = 0.85f)
+        assertEquals(listOf(PageRect(0f, 0f, 1f, 0.85f)), panels)
+
+        val longer = fallbackPanelRects(pageHeightPx = 1_300f, viewportHeightPx = 1_000f)
+        assertEquals(2, longer.size)
+        assertTrue((longer[1].top - longer[0].top) * 1_300f >= 250f)
     }
 
     @Test
@@ -97,16 +120,15 @@ class ReaderWebtoonPanelsTest {
     }
 
     @Test
-    fun tallDetectedBandsAreSlicedInsideTheirDetectedBounds() {
+    fun multipleDetectedBandsRemainWholePanels() {
+        val first = PageRect(0.2f, 0.1f, 0.8f, 0.9f)
+        val second = PageRect(0f, 0.92f, 1f, 1f)
         val panels = webtoonPanelSequence(
-            listOf(PageRect(0.2f, 0.1f, 0.8f, 0.9f), PageRect(0f, 0.92f, 1f, 1f)),
+            listOf(first, second),
             pageHeightPx = 4_000f,
             viewportHeightPx = 1_000f,
         )
-        assertTrue(panels.size > 2)
-        assertEquals(0.1f, panels.first().top, 0f)
-        assertEquals(0.92f, panels.last().top, 0f)
-        assertTrue(panels.dropLast(1).all { it.left == 0.2f && it.right == 0.8f })
+        assertEquals(listOf(first, second), panels)
     }
 
     @Test
@@ -116,14 +138,10 @@ class ReaderWebtoonPanelsTest {
     }
 
     @Test
-    fun aSingleTallDetectedPanelUsesOverlappingSlicesInsideItsBounds() {
+    fun aSingleTallDetectedPanelStaysWholeAndCanBeContained() {
         val panel = PageRect(0.05f, 0.1f, 0.95f, 0.9f)
-        val slices = webtoonPanelSequence(listOf(panel), pageHeightPx = 4_000f, viewportHeightPx = 1_000f)
-        assertTrue(slices.size > 2)
-        assertEquals(0.1f, slices.first().top, 0f)
-        assertEquals(0.9f, slices.last().bottom, 0f)
-        assertTrue(slices.all { it.left == panel.left && it.right == panel.right })
-        assertTrue(slices.zipWithNext().all { (a, b) -> b.top < a.bottom && b.top > a.top })
+        val sequence = webtoonPanelSequence(listOf(panel), pageHeightPx = 4_000f, viewportHeightPx = 1_000f)
+        assertEquals(listOf(panel), sequence)
     }
     @Test
     fun pageLayoutPrefersTwoDimensionalPanelsOverFullWidthBands() {
@@ -169,10 +187,17 @@ class ReaderWebtoonPanelsTest {
         )
         assertTrue("a small panel should be enlarged", small > 1.2f)
         assertEquals(
-            0.49f,
+            0.47f,
             guidedPanelScale(PageRect.Full, 1_000f, 2_000f, 1_000f, 1_000f),
             0.001f,
         )
+        assertTrue("automatic zoom must not exceed its cap", small <= GUIDED_PANEL_MAX_SCALE * 0.94f + 0.001f)
+    }
+
+    @Test
+    fun panelStopScaleMatchesTheContainScaleAtThePageFitBaseline() {
+        assertEquals(0.94f, guidedPanelCameraScale(PageRect.Full, 0.63f, 917f, 1_840f)!!, 0.001f)
+        assertEquals(0.94f, guidedPanelCameraScale(PageRect.Full, 0.4f, 917f, 1_840f)!!, 0.001f)
     }
 
     @Test
@@ -207,10 +232,11 @@ class ReaderWebtoonPanelsTest {
                 "selected frame is centered vertically",
                 kotlin.math.abs((frame.top + frame.bottom) / 2f - viewportHeight / 2f) < 0.01f,
             )
-            assertTrue("crop stays inside the overscan allowance", max(frame.width / viewportWidth, frame.height / viewportHeight) <= GUIDED_PANEL_MAX_OVERSCAN + 0.003f)
+            assertTrue("complete panel remains inside the viewport", frame.left >= 0f && frame.top >= 0f && frame.right <= viewportWidth && frame.bottom <= viewportHeight)
+            assertTrue("panel remains below the automatic zoom/fill cap", max(frame.width / viewportWidth, frame.height / viewportHeight) <= 0.94f + 0.003f)
         }
-        assertEquals(0.98f, max(wide.width / viewportWidth, wide.height / viewportHeight), 0.003f)
-        assertEquals(0.98f, max(tall.width / viewportWidth, tall.height / viewportHeight), 0.003f)
+        assertEquals(0.94f, max(wide.width / viewportWidth, wide.height / viewportHeight), 0.003f)
+        assertEquals(0.94f, max(tall.width / viewportWidth, tall.height / viewportHeight), 0.003f)
     }
 
     @Test
@@ -274,8 +300,12 @@ class ReaderWebtoonPanelsTest {
             assertEquals(viewportWidth / 2f, (frame.left + frame.right) / 2f, 0.01f)
             assertEquals(viewportHeight / 2f, (frame.top + frame.bottom) / 2f, 0.01f)
             assertTrue(
-                "sample panel $index crop must stay inside the overscan allowance",
-                max(frame.width / viewportWidth, frame.height / viewportHeight) <= GUIDED_PANEL_MAX_OVERSCAN + 0.003f,
+                "sample panel $index stays completely visible with a safety margin",
+                frame.left >= 0f && frame.top >= 0f && frame.right <= viewportWidth && frame.bottom <= viewportHeight,
+            )
+            assertTrue(
+                "sample panel $index stays below the viewport zoom/fill cap",
+                max(frame.width / viewportWidth, frame.height / viewportHeight) <= 0.94f + 0.003f,
             )
 
             panels.forEachIndexed { otherIndex, other ->

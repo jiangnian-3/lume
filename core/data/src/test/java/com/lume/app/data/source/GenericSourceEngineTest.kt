@@ -2,13 +2,17 @@ package com.lume.app.data.source
 
 import com.lume.app.data.network.AppHttp
 import com.lume.app.domain.SourceManifest
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import okhttp3.CookieJar
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetSocketAddress
 
 class GenericSourceEngineTest {
     @Test
@@ -16,7 +20,64 @@ class GenericSourceEngineTest {
         val spec = GenericPackSpec.validate(apiPack())
         assertEquals("api", spec.mode)
         assertEquals("$.data.items[*]", spec.map["listPath"])
-        assertEquals("/api/search?q={query}&page={page}", spec.endpoints["search"])
+        assertEquals("/api/search?q={query}&page={page}", spec.endpoints["search"]?.url)
+        assertEquals("GET", spec.endpoints["search"]?.method)
+    }
+
+    @Test
+    fun schemaAcceptsSafeHeadersPostTokenAndImageRewrite() {
+        val raw = apiPack().replace(
+            "\"pages\":\"/api/chapter/{id}/pages\"",
+            "\"pages\":{\"url\":\"/api/chapter/{id}/pages\",\"method\":\"POST\",\"bodyType\":\"form\",\"body\":{\"chapter\":\"{id}\"}}",
+        ).replace(
+            "\"engineConfig\":{\"generic\":{",
+            "\"engineConfig\":{\"generic\":{\"headers\":{\"hosts\":[\"source.example\"],\"values\":{\"X-Client\":\"lume\"}},\"fixedToken\":{\"header\":\"X-Source-Token\",\"value\":\"public-demo-token\",\"hosts\":[\"source.example\"]},\"imageHeaders\":{\"hosts\":[\"img.source.example\"],\"values\":{\"Referer\":\"https://source.example/\"}},\"imageDomainReplacements\":[{\"pattern\":\"^https://img[.]old[.]example/\",\"replacement\":\"https://img.source.example/\"}],",
+        )
+        val spec = GenericPackSpec.validate(raw)
+        assertEquals("POST", spec.endpoints.getValue("pages").method)
+        assertEquals(mapOf("chapter" to "{id}"), spec.endpoints.getValue("pages").body)
+        assertEquals(mapOf("X-Client" to "lume"), spec.headers)
+        assertEquals("https://img.source.example/page/1.jpg", spec.rewriteImageUrl("https://img.old.example/page/1.jpg"))
+        assertEquals(
+            mapOf("X-Client" to "lume", "X-Source-Token" to "public-demo-token"),
+            spec.requestHeadersFor(java.net.URI("https://source.example/api"), "https://source.example", emptyMap()),
+        )
+        assertTrue(spec.requestHeadersFor(java.net.URI("https://other.example/api"), "https://source.example", emptyMap()).isEmpty())
+        assertTrue(spec.requestHeadersFor(java.net.URI("http://source.example/api"), "http://source.example", emptyMap()).isEmpty())
+    }
+
+    @Test
+    fun schemaRejectsUnscopedSecretHeadersAndUnsafeRegex() {
+        val unscoped = apiPack().replace(
+            "\"engineConfig\":{\"generic\":{",
+            "\"engineConfig\":{\"generic\":{\"headers\":{\"values\":{\"X-Key\":\"secret\"}},",
+        )
+        val headerError = runCatching { GenericPackSpec.validate(unscoped) }.exceptionOrNull()?.message.orEmpty()
+        assertTrue(headerError, headerError.contains("headers.hosts"))
+
+        val unsafe = apiPack().replace(
+            "\"engineConfig\":{\"generic\":{",
+            "\"engineConfig\":{\"generic\":{\"imageDomainReplacements\":[{\"pattern\":\"(?<=https://)img\",\"replacement\":\"x\"}],",
+        )
+        val regexError = runCatching { GenericPackSpec.validate(unsafe) }.exceptionOrNull()?.message.orEmpty()
+        assertTrue(regexError, regexError.contains("imageDomainReplacements[0].pattern"))
+    }
+
+    @Test
+    fun rejectsCleartextGenericBaseExceptTestOnlyLoopback() {
+        val insecure = apiPack().replace("https://source.example", "http://source.example")
+        val error = runCatching { GenericPackSpec.validate(insecure) }.exceptionOrNull()?.message.orEmpty()
+        assertTrue(error, error.contains("baseUrl"))
+
+        val loopback = apiPack().replace("https://source.example", "http://127.0.0.1:8123")
+        assertTrue(runCatching { GenericPackSpec.validate(loopback, allowLoopbackHttpForTesting = true) }.isSuccess)
+        assertTrue(runCatching { GenericPackSpec.validate(loopback) }.isFailure)
+
+        val generic = Json.parseToJsonElement(apiPack()).jsonObject["engineConfig"]!!.jsonObject["generic"]
+        val badStoredHeader = runCatching {
+            GenericPackSpec.parse(generic, "https://source.example", mapOf("X-Test\rInjected" to "bad"))
+        }
+        assertTrue(badStoredHeader.isFailure)
     }
 
     @Test
@@ -74,6 +135,93 @@ class GenericSourceEngineTest {
         }"""
         val error = runCatching { GenericPackSpec.validate(raw) }.exceptionOrNull()?.message.orEmpty()
         assertTrue(error, error.contains("engineConfig.generic.mapping.listItems"))
+    }
+
+    @Test
+    fun genericHtmlFlowUsesConfiguredRulesForListingDetailsChaptersAndPages() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            val response = when (exchange.requestURI.path) {
+                "/catalog" -> """<div class="comics-card"><a class="comics-card__poster" href="/comic/one" title="作品一"><amp-img src="/cover.jpg"></amp-img></a><a class="comics-card__info"><small>更新到第一章</small></a></div>"""
+                "/comic/one" -> """<h1 class="detail-title">作品一</h1><p class="description">简介</p><a class="chapter" href="/chapter/one">第一章</a>"""
+                "/chapter/one" -> """<amp-img class="page" data-src="/images/one.jpg" src="/placeholder.jpg"></amp-img>"""
+                else -> "not found"
+            }.toByteArray()
+            exchange.sendResponseHeaders(if (exchange.requestURI.path in setOf("/catalog", "/comic/one", "/chapter/one")) 200 else 404, response.size.toLong())
+            exchange.responseBody.use { it.write(response) }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val manifest = SourceManifest(
+                id = "generic-html-test", name = "HTML test", engine = "generic", baseUrl = base,
+                engineConfig = Json.parseToJsonElement(
+                    """{"generic":{"mode":"html","endpoints":{"popular":"/catalog?page={page}","latest":"/catalog?page={page}","search":"/catalog?q={query}","details":"{id}","chapters":"{id}","pages":"{url}"},"mapping":{"listItems":"div.comics-card","id":"a.comics-card__poster@href","title":"a.comics-card__poster@title","cover":"a.comics-card__poster amp-img@src","latestChapter":"a.comics-card__info@text","detailTitle":"h1.detail-title@text","description":"p.description@text","chapterItems":"a.chapter[href]","chapterId":"@href","chapterTitle":"@text","chapterUrl":"@href","pageItems":"amp-img.page","imageUrl":"@data-src|src"}}}""",
+                ).jsonObject,
+            )
+            val http = AppHttp(CookieJar.NO_COOKIES)
+            assertTrue(http.servers.register(base))
+            val engine = GenericSourceEngine(manifest, http, allowLoopbackHttpForTesting = true)
+            val listing = engine.getPopular(1).items.single()
+            assertEquals("/comic/one", listing.id)
+            assertEquals("作品一", listing.title)
+            assertEquals("$base/cover.jpg", listing.coverUrl)
+            assertTrue(listing.latestChapter.orEmpty().contains("更新到第一章"))
+
+            val title = engine.getTitle(listing.id)
+            assertEquals("作品一", title.title)
+            assertEquals("简介", title.description)
+            val chapter = engine.getChapters(listing.id).single()
+            assertEquals("第一章", chapter.title)
+            assertEquals("$base/chapter/one", chapter.url)
+            assertEquals("$base/images/one.jpg", engine.getPages(chapter).single().imageUrl)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun genericApiSupportsPostFormAndJsonBodiesWhileKeepingGetEndpoints() = runBlocking {
+        val observed = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            val requestBody = exchange.requestBody.use { it.readBytes().decodeToString() }
+            observed += exchange.requestMethod to "${exchange.requestURI.rawPath}?${exchange.requestURI.rawQuery.orEmpty()}|$requestBody"
+            val response = when (exchange.requestURI.path) {
+                "/search" -> """{"items":[{"id":"one","title":"雪月漫画","cover":"/cover.jpg"}]}"""
+                "/title/one" -> """{"title":"雪月漫画"}"""
+                "/title/one/chapters" -> """{"chapters":[{"id":"chapter-1","title":"第一章","url":"/chapter/1"}]}"""
+                "/pages" -> """{"pages":[{"url":"/images/1.jpg"}]}"""
+                else -> "{}"
+            }.toByteArray()
+            exchange.sendResponseHeaders(200, response.size.toLong())
+            exchange.responseBody.use { it.write(response) }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val manifest = SourceManifest(
+                id = "generic-api-test", name = "API test", engine = "generic", baseUrl = base,
+                engineConfig = Json.parseToJsonElement(
+                    """{"generic":{"mode":"api","endpoints":{"popular":"/search?page={page}","latest":"/search?page={page}","search":{"url":"/search","method":"POST","bodyType":"form","body":{"q":"{query}","page":"{page}"}},"details":"/title/{id}","chapters":"/title/{id}/chapters","pages":{"url":"/pages","method":"POST","bodyType":"json","body":{"chapter":"{id}","sourceUrl":"{url}"}}},"mapping":{"listPath":"$.items[*]","id":"$.id","title":"$.title","cover":"$.cover","detailTitle":"$.title","chaptersPath":"$.chapters[*]","chapterId":"$.id","chapterTitle":"$.title","chapterUrl":"$.url","pagesPath":"$.pages[*]","imageUrl":"$.url"}}}""",
+                ).jsonObject,
+            )
+            val http = AppHttp(CookieJar.NO_COOKIES)
+            assertTrue(http.servers.register(base))
+            val engine = GenericSourceEngine(manifest, http, allowLoopbackHttpForTesting = true)
+            val title = engine.search("雪 & 月", 1, com.lume.app.domain.FilterList()).items.single()
+            assertEquals("雪月漫画", title.title)
+            assertEquals("$base/cover.jpg", title.coverUrl)
+            assertEquals("雪月漫画", engine.getTitle(title.id).title)
+            val chapter = engine.getChapters(title.id).single()
+            assertEquals("$base/chapter/1", chapter.url)
+            assertEquals("$base/images/1.jpg", engine.getPages(chapter).single().imageUrl)
+            assertTrue(observed.any { (method, line) -> method == "POST" && line.contains("q=%E9%9B%AA+%26+%E6%9C%88&page=1") })
+            assertTrue(observed.any { (method, line) -> method == "POST" && line.contains("\"chapter\":\"chapter-1\"") && line.contains("\"sourceUrl\":\"$base/chapter/1\"") })
+            assertTrue(observed.any { (method, line) -> method == "GET" && line.startsWith("/title/one/chapters?") })
+        } finally {
+            server.stop(0)
+        }
     }
 
     private fun apiPack() = """{

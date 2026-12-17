@@ -17,8 +17,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.CookieJar
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,6 +36,20 @@ data class HttpResult(
     val body: String,
     val finalUrl: String,
 )
+
+/** Headers supplied for one exact HTTPS origin; a redirect to any other origin loses them. */
+data class HostScopedHeaders(val hosts: Set<String>, val names: Set<String>)
+
+internal class HostScopedHeadersInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response = chain.proceed(restrict(chain.request()))
+
+    internal fun restrict(request: Request): Request {
+        val scope = request.tag(HostScopedHeaders::class.java) ?: return request
+        val allowed = request.url.isHttps && request.url.host.lowercase() in scope.hosts
+        if (allowed) return request
+        return request.newBuilder().apply { scope.names.forEach { removeHeader(it) } }.build()
+    }
+}
 
 /**
  * @param cookieJar defaults to the WebView-shared jar; JVM tests pass [CookieJar.NO_COOKIES]
@@ -80,6 +95,7 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
         .addNetworkInterceptor(CleartextGuardInterceptor(servers))
         .addNetworkInterceptor(ServerAuthInterceptor(servers))
         .addNetworkInterceptor(AppUserAgentInterceptor(APP_UA))
+        .addNetworkInterceptor(HostScopedHeadersInterceptor())
         .build()
 
     val okHttp: OkHttpClient get() = client
@@ -123,7 +139,8 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
         source: SourceManifest? = null,
         headers: Map<String, String> = emptyMap(),
         checkCloudflare: Boolean = true,
-    ): HttpResult = execute("GET", uri, source, headers, null, checkCloudflare)
+        scopeHeadersToHost: Boolean = false,
+    ): HttpResult = execute("GET", uri, source, headers, null, checkCloudflare, scopeHeadersToHost)
 
     suspend fun postForm(
         uri: URI,
@@ -131,11 +148,12 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
         headers: Map<String, String> = emptyMap(),
         form: Map<String, String>,
         checkCloudflare: Boolean = true,
+        scopeHeadersToHost: Boolean = false,
     ): HttpResult {
         val body = FormBody.Builder().apply {
             form.forEach { (k, v) -> add(k, v) }
         }.build()
-        return execute("POST", uri, source, headers, body, checkCloudflare)
+        return execute("POST", uri, source, headers, body, checkCloudflare, scopeHeadersToHost)
     }
 
     /** POST, PUT or PATCH with a JSON [body]; the answer is read as text (it may be empty). */
@@ -145,25 +163,31 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
         body: String,
         source: SourceManifest? = null,
         headers: Map<String, String> = emptyMap(),
+        scopeHeadersToHost: Boolean = false,
     ): HttpResult {
         require(method == "POST" || method == "PUT" || method == "PATCH") { "Unsupported method: $method" }
         val requestBody = body.toRequestBody("application/json; charset=utf-8".toMediaType())
-        return execute(method, uri, source, mapOf("Accept" to "application/json") + headers, requestBody, checkCloudflare = false)
+        return execute(method, uri, source, mapOf("Accept" to "application/json") + headers, requestBody, checkCloudflare = false, scopeHeadersToHost = scopeHeadersToHost)
     }
 
     suspend fun getBytes(
         uri: URI,
         source: SourceManifest? = null,
         headers: Map<String, String> = emptyMap(),
+        maxBytes: Long = MAX_IMAGE_BYTES,
+        checkCloudflare: Boolean = true,
+        scopeHeadersToHost: Boolean = false,
     ): ByteArray = withContext(Dispatchers.IO) {
-        val request = buildRequest("GET", uri, source, headers, null)
+        require(maxBytes > 0)
+        val request = buildRequest("GET", uri, source, headers, null, scopeHeadersToHost)
         awaitResponse(request).use { response ->
             if (!response.isSuccessful) {
                 val text = runCatching { response.peekBody(16_384).string() }.getOrDefault("")
-                validate(response, text, uri, checkCloudflare = true)
+                validate(response, text, uri, checkCloudflare)
             }
-            // One page or cover; a much bigger answer is not an image and would exhaust memory.
-            response.body.byteStream().use { it.readCapped(MAX_IMAGE_BYTES) }
+            val body = response.body
+            if (body.contentLength() > maxBytes) throw IOException("Response exceeds $maxBytes bytes")
+            body.byteStream().use { it.readCapped(maxBytes) }
         }
     }
 
@@ -174,8 +198,9 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
         headers: Map<String, String>,
         body: RequestBody?,
         checkCloudflare: Boolean,
+        scopeHeadersToHost: Boolean,
     ): HttpResult = withContext(Dispatchers.IO) {
-        val request = buildRequest(method, uri, source, headers, body)
+        val request = buildRequest(method, uri, source, headers, body, scopeHeadersToHost)
         awaitResponse(request).use { response ->
             val text = response.body.string()
             validate(response, text, uri, checkCloudflare)
@@ -211,6 +236,7 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
         source: SourceManifest?,
         headers: Map<String, String>,
         body: RequestBody?,
+        scopeHeadersToHost: Boolean = false,
     ): Request {
         val builder = Request.Builder().url(uri.toString()).method(
             method,
@@ -222,6 +248,15 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
         builder.header("Accept-Language", "en-US,en;q=0.9,ru;q=0.8")
         source?.headers?.forEach { (k, v) -> builder.header(k, v) }
         headers.forEach { (k, v) -> builder.header(k, v) }
+        if (scopeHeadersToHost && headers.isNotEmpty() && uri.scheme.equals("https", ignoreCase = true)) {
+            val host = uri.host?.lowercase()
+            if (!host.isNullOrBlank()) {
+                builder.tag(
+                    HostScopedHeaders::class.java,
+                    HostScopedHeaders(setOf(host), headers.keys.map { it.lowercase() }.toSet()),
+                )
+            }
+        }
         return builder.build()
     }
 

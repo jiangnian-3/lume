@@ -1,123 +1,62 @@
 # Releasing Lume
 
-Releases are signed with one key, so every APK installs over the previous one. Since v0.9.11 a
-release is published by the **Release** workflow ([release.yml](../.github/workflows/release.yml))
-when its tag is pushed, with the key kept in repository secrets. A release can still be built on
-the maintainer's computer. Both paths make the same thing: one APK per build flavor,
-`lume-vX.Y.Z-full.apk` (every mode), `lume-vX.Y.Z-manga.apk` (manga only) and
-`lume-vX.Y.Z-ranobe.apk` (novels only), each with a
-`.sha256` checksum (the `sha256sum` format), on a GitHub release titled `Lume X.Y.Z`, with the
-notes from `docs/releases/vX.Y.Z.md`. Obtainium and other installers can check the APK
-against the checksum file. The in-app updater downloads the APK of its own flavor; the full APK is
-uploaded first, because updaters from before 1.0 take the first APK of a release.
+## Trust boundaries
 
-## Before a release
+APK installation and metadata authentication use separate keys. APKs retain the Android release certificate so the system installer can verify same-package upgrades. The updater's JSON metadata and `docs/packs/hosts.json` use a dedicated offline Ed25519 key pinned by `keyId` and a raw public key in `SignedMetadataVerifier`; the metadata private key must never be put in Git, GitHub Actions secrets, workflow artifacts, release assets, prompts, or logs. The app verifies the exact UTF-8 bytes before parsing them. The detached `.sig` file is a strict JSON envelope with exactly `keyId` and Base64 `signature` fields.
 
-1. `lume.versionCode` +1 and `lume.versionName` in `gradle.properties`.
-2. Release notes in `docs/releases/vX.Y.Z.md`, roadmap marks in [ROADMAP.md](ROADMAP.md).
-3. The device check for what changed ([DEVICE_TESTING.md](DEVICE_TESTING.md)).
-4. Merge to `main`, then tag the merge commit: `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`.
+The current release metadata signer is identified by `lume-metadata-2026-12-18`. Its private key is kept in a local protected secret store and is selected by the `LUME_METADATA_SIGNING_KEY` path environment variable. The release APK signing certificate is SHA-256 `5e350e02cdad96de98b0ffff8e941ea0210ad1bfa73a029f5d9282c9df2a79d1`; it is not the metadata trust key. Rotating metadata keys requires an App update that temporarily pins old and new key IDs, followed by signing with the new key; do not rotate through remote JSON.
 
-## Local build
+The updater accepts only its own package, flavor and release tag. It requires an increasing positive `versionCode`, a repository release URL in the expected tag/asset path, and an exact APK size and SHA-256 match before opening Android's installer. The system installer still verifies package identity and the APK signing certificate and asks the user to confirm.
 
-Signing reads `LUME_STORE_FILE`, `LUME_STORE_PASSWORD`, `LUME_KEY_ALIAS` and
-`LUME_KEY_PASSWORD` from the user's `~/.gradle/gradle.properties`; the tracker app ids come from
-`local.properties` (both stay out of the repository). Without all four signing values the release
-build stays unsigned, as on CI.
+## Address-only hosts metadata
+
+`docs/packs/hosts.json` may change only the constrained address fields validated by `HostOverrides`; it cannot change parsers, headers, authentication, scripts or code. After editing it, sign the exact file bytes offline and commit both files:
 
 ```bash
-./gradlew :app:clean :app:assembleFullRelease :app:assembleMangaRelease :app:assembleRanobeRelease
-apksigner verify --print-certs -v app/build/outputs/apk/full/release/app-full-release.apk
-apksigner verify --print-certs -v app/build/outputs/apk/manga/release/app-manga-release.apk
-apksigner verify --print-certs -v app/build/outputs/apk/ranobe/release/app-ranobe-release.apk
+LUME_METADATA_SIGNING_KEY=/path/to/offline/metadata-ed25519.pem \
+  tools/sign_hosts_document.sh docs/packs/hosts.json
+python3 tools/verify_hosts_signature.py
 ```
 
-The signer must be `CN=Lume App` with SHA-256
-`b1594cec70301bfd0f66d73d82e9bdcea6355b8df8d2abe50e1fc022629bd565`.
+The verification command is also run in release CI. It validates the envelope key ID, signature, schema, monotonic config version, validity interval and file-size limits. Keep `hosts.json` and `hosts.json.sig` in the same commit. Do not publish a signature made for a different byte sequence.
 
-A release published from a local build attaches the checksum files too, the full APK first:
+## App release flow
+
+The **Release** workflow builds all three signed flavors, verifies the APK certificate/version, creates the exact-byte update manifest, and retains the APKs and unsigned manifest as a workflow artifact. It creates a **draft** GitHub release containing all signed APK assets; drafts are not visible to ordinary updater clients. The release remains a draft until the offline metadata signature is attached.
+
+1. Increment `lume.versionCode` and update `lume.versionName` in `gradle.properties`; add release notes in `docs/releases/vX.Y.Z.md`.
+2. For the `zh-cn` distribution, tag the intended commit and push to `fork` (`jiangnian-3/lume`), for example `git tag vX.Y.Z-zh <commit> && git push fork vX.Y.Z-zh`. The release workflow checks the tag against `versionName`.
+3. Download the workflow artifact `lume-vX.Y.Z-zh` and unpack it to a local directory. Confirm the matching draft release contains the three APK assets. Do not make the draft public yet.
+4. Authenticate GitHub CLI to the distribution account and run the offline finalizer from the repository checkout:
 
 ```bash
-for f in full manga ranobe; do
-  cp app/build/outputs/apk/$f/release/app-$f-release.apk lume-vX.Y.Z-$f.apk
-  sha256sum lume-vX.Y.Z-$f.apk > lume-vX.Y.Z-$f.apk.sha256
-done
-gh release create vX.Y.Z lume-vX.Y.Z-full.apk lume-vX.Y.Z-full.apk.sha256 --title "Lume X.Y.Z" \
-  --notes-file docs/releases/vX.Y.Z.md --verify-tag --latest
-gh release upload vX.Y.Z lume-vX.Y.Z-manga.apk lume-vX.Y.Z-manga.apk.sha256 \
-  lume-vX.Y.Z-ranobe.apk lume-vX.Y.Z-ranobe.apk.sha256
+LUME_METADATA_SIGNING_KEY=/path/to/offline/metadata-ed25519.pem \
+  tools/finalize_signed_release.sh app vX.Y.Z-zh /path/to/unpacked/lume-vX.Y.Z-zh
 ```
 
-## Lume Translate add-on
+The script checks the manifest against each local APK and the draft's uploaded APK names, signs the exact manifest bytes with the pinned offline key, uploads `lume-updates.json` and its `.sig`, and only then publishes the release. A failed check leaves the draft unpublished. The release is never updater-visible before both the APK set and signed manifest exist.
 
-The offline translation add-on (`com.lume.translate`, `translate-addon/`) has releases of its
-own, made only when it or `core/translate` changes. Lume releases don't carry it (up to v1.10.0
-they did). Its releases are never marked as the latest, so Lume's own updater, which reads the
-latest release, doesn't see them. Lume finds the add-on through the newest `translate-v*` tag.
+The one-time GitHub Actions secrets are used only to sign the APKs and build optional tracker settings: `LUME_KEYSTORE_BASE64`, `LUME_STORE_PASSWORD`, `LUME_KEY_ALIAS`, `LUME_KEY_PASSWORD`, and optional AniList/Shikimori/MAL client IDs. The metadata signing key is deliberately absent from Actions. Workflows from forks receive no signing secrets.
 
-1. `lume.translateVersionCode` +1 and `lume.translateVersionName` in `gradle.properties`.
-   If the AIDL interface changed incompatibly, also raise `TranslateContract.API_VERSION` and
-   release Lume with the matching change.
-2. Notes in `docs/releases/translate-vX.Y.Z.md`.
-3. Merge to `main`, then tag: `git tag translate-vX.Y.Z <commit> && git push origin translate-vX.Y.Z`.
-   The **Translate release** workflow ([translate-release.yml](../.github/workflows/translate-release.yml))
-   builds and checks the add-on and publishes `lume-translate-vX.Y.Z.apk` with its `.sha256`,
-   titled `Lume Translate X.Y.Z`.
+### Local APK build (not the required CI release path)
 
-A local build needs the bergamot-translator submodule (`git submodule update --init --recursive`):
+Local release builds read `LUME_STORE_FILE`, `LUME_STORE_PASSWORD`, `LUME_KEY_ALIAS` and `LUME_KEY_PASSWORD` from the user's Gradle properties; tracker IDs come from `local.properties`. Those files stay out of the repository. For Phase 3 integration, use the `zh-cn` GitHub Actions workflow rather than grinding a local Gradle build.
+
+## Translate add-on release
+
+The offline translation add-on (`com.lume.translate`, `translate-addon/`) has a separate `translate-vX.Y.Z` tag, APK and update manifest. Its Release workflow creates a draft with the signed APK and leaves the manifest unsigned as a workflow artifact. After downloading the artifact, run the same offline signing/publish step, but the release is not marked latest:
 
 ```bash
-./gradlew :translate-addon:clean :translate-addon:assembleRelease
-cp translate-addon/build/outputs/apk/release/translate-addon-release.apk lume-translate-vX.Y.Z.apk
-sha256sum lume-translate-vX.Y.Z.apk > lume-translate-vX.Y.Z.apk.sha256
-gh release create translate-vX.Y.Z lume-translate-vX.Y.Z.apk lume-translate-vX.Y.Z.apk.sha256 \
-  --title "Lume Translate X.Y.Z" --notes-file docs/releases/translate-vX.Y.Z.md --verify-tag --latest=false
+LUME_METADATA_SIGNING_KEY=/path/to/offline/metadata-ed25519.pem \
+  tools/finalize_signed_release.sh translate translate-vX.Y.Z /path/to/unpacked/lume-translate-vX.Y.Z
 ```
 
-## Release workflow (optional)
+The add-on manifest uses package `com.lume.translate`, its separate `versionCode`, and one `translate` asset. The updater discovers it through the newest non-draft `translate-v*` release. Do not publish an add-on draft before signing its manifest.
 
-### One-time setup
+## Release workflow setup and checks
 
-In the repository: Settings → Secrets and variables → Actions.
+In repository Settings → Secrets and variables → Actions, configure the APK release keystore/password/alias and optional tracker IDs. Set `LUME_RELEASE_FROM_CI=true` only if each pushed release tag should start the signed APK build; otherwise dispatch the workflow manually with a tag that already exists.
 
-| Secret | Value |
-| --- | --- |
-| `LUME_KEYSTORE_BASE64` | The keystore file as base64 (`base64 -w0 <keystore>`) |
-| `LUME_STORE_PASSWORD` | Keystore password |
-| `LUME_KEY_ALIAS` | Key alias |
-| `LUME_KEY_PASSWORD` | Key password |
-| `LUME_ANILIST_CLIENT_ID`, `LUME_ANILIST_CLIENT_SECRET` | AniList app (optional) |
-| `LUME_SHIKIMORI_CLIENT_ID`, `LUME_SHIKIMORI_CLIENT_SECRET` | Shikimori app (optional) |
-| `LUME_MAL_CLIENT_ID` | MyAnimeList app (optional) |
+CI checks the repository, tag shape/version, `hosts.json` signature, APK signing certificate, package/version, and the manifest's sizes/digests. It uploads the outputs as a workflow artifact and creates a draft release. `tools/finalize_signed_release.sh` is the sole step that makes an updater-compatible public release, after the offline signature is attached. Never manually publish an unsigned manifest or attach a signature before confirming it covers the exact manifest bytes.
 
-Without the tracker ids the build works, but the matching sign-ins are off in that APK; the
-workflow warns about it.
-
-| Variable | Effect |
-| --- | --- |
-| `LUME_RELEASE_FROM_CI` | `true`: every pushed `v*` tag starts the Release workflow and every `translate-v*` tag the Translate release one. Unset: only a manual run does. |
-| `LUME_CERT_SHA256` | Only if the signing key ever changes: the new certificate's SHA-256. |
-
-### Running it
-
-- **By hand:** Actions → Release → Run workflow, with the tag (it must already be pushed).
-- **On every tag:** set `LUME_RELEASE_FROM_CI` to `true`, then pushing the tag is the release.
-
-The workflow:
-1. checks the tag (`vX.Y.Z`), the secrets, and that `versionName` matches the tag;
-2. builds `:app:assembleFullRelease`, `:app:assembleMangaRelease` and `:app:assembleRanobeRelease`
-   with the key from the secrets, then deletes the keystore file;
-3. checks the signature and certificate, the version and the baseline profile of every APK;
-4. keeps the APKs and their `.sha256` files as a workflow artifact;
-5. creates the GitHub release with the full APK and the notes, then adds the manga and ranobe APKs, **only if
-   the tag has no release yet**. An existing release (for example one published from the local build) is never changed.
-
-A manual run for an older tag marks that release as the latest; edit the releases afterwards if
-that isn't wanted.
-
-### Keeping the key safe
-
-- The keystore and passwords exist only in the secrets and, during a run, in the runner's
-  temporary folder. GitHub hides secret values in logs.
-- Workflows from forks get no secrets, so a pull request can't sign anything.
-- Keep the offline copy of the keystore: a lost key means users must uninstall to update.
+A lost APK signing key means users cannot install over the existing package. A lost metadata key requires a trusted App update that pins a replacement key. Keep encrypted/offline backups of each key separately; never store either private key in this repository.

@@ -1,8 +1,8 @@
 name: Translate release
 
-# Builds, signs and publishes the Lume Translate add-on (translate-addon/) on its own release,
-# apart from Lume's: tag translate-vX.Y.Z, asset lume-translate-vX.Y.Z.apk. The release is never
-# marked as the latest, because Lume's own updater reads the latest release. Steps: docs/RELEASING.md.
+# Builds and signs the Lume Translate add-on APK into a draft release. Update metadata remains
+# unsigned in the workflow artifact until separately signed offline with the pinned Ed25519 key.
+# The release is never marked as latest because Lume's updater selects the newest translate tag.
 on:
   push:
     tags: ["translate-v*"]
@@ -27,11 +27,15 @@ jobs:
     timeout-minutes: 45
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      CERT_SHA256: ${{ vars.LUME_CERT_SHA256 || 'b1594cec70301bfd0f66d73d82e9bdcea6355b8df8d2abe50e1fc022629bd565' }}
+      CERT_SHA256: '5e350e02cdad96de98b0ffff8e941ea0210ad1bfa73a029f5d9282c9df2a79d1'
     steps:
       - name: Check the tag name
         run: |
-          if [[ ! "$TAG" =~ ^translate-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ "$GITHUB_REPOSITORY" != "jiangnian-3/lume" ]]; then
+            echo "::error::Signed manifests are pinned to the jiangnian-3/lume distribution repository"
+            exit 1
+          fi
+          if [[ ! "$TAG" =~ ^translate-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
             echo "::error::'$TAG' is not an add-on release tag like translate-v2.0.0"
             exit 1
           fi
@@ -41,6 +45,9 @@ jobs:
           ref: refs/tags/${{ env.TAG }}
           # bergamot-translator, the engine, is a pinned submodule.
           submodules: recursive
+
+      - name: Verify signed hosts metadata
+        run: python3 tools/verify_hosts_signature.py
 
       - name: Check the signing secrets
         env:
@@ -87,10 +94,6 @@ jobs:
           ORG_GRADLE_PROJECT_LUME_KEY_PASSWORD: ${{ secrets.LUME_KEY_PASSWORD }}
         run: ./gradlew --no-configuration-cache :translate-addon:clean :translate-addon:assembleRelease
 
-      - name: Remove the keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/lume-release.jks"
-
       - name: Check the signature and version
         run: |
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
@@ -107,20 +110,39 @@ jobs:
           cat "dist/$name.sha256"
           echo "$name: $(stat -c %s "dist/$name") bytes"
 
+      - name: Create add-on update manifest for offline signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          version_name="${TAG#translate-v}"
+          version_code="$(sed -n 's/^lume\.translateVersionCode=\([0-9][0-9]*\)$/\1/p' gradle.properties)"
+          test -n "$version_code"
+          python3 tools/create_update_manifest.py --kind translate --tag "$TAG" --version-name "$version_name" \
+            --version-code "$version_code" --apk-root translate-addon/build/outputs/apk/release --output dist/lume-translate-updates.json
+          echo "Unsigned metadata is only a workflow artifact until signed offline and attached to the draft release."
+
+      - name: Remove the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/lume-release.jks"
+
       - uses: actions/upload-artifact@v7
         with:
           name: lume-${{ env.TAG }}
           path: dist/
 
-      - name: Publish the GitHub release
+      - name: Create draft add-on release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "::notice::Release $TAG already exists; left as it is. The APK is in the workflow artifact."
+            echo "::notice::Release $TAG already exists; left as it is. Sign the workflow artifact and finish the draft explicitly."
             exit 0
           fi
           notes="docs/releases/$TAG.md"
+          if [ ! -f "$notes" ]; then
+            base_tag="$(printf '%s' "$TAG" | sed -E 's/^(translate-v[0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$/\1/')"
+            notes="docs/releases/$base_tag.md"
+          fi
           [ -f "$notes" ] || { echo "::error::No release notes at $notes"; exit 1; }
           gh release create "$TAG" "dist/lume-$TAG.apk" "dist/lume-$TAG.apk.sha256" \
-            --title "Lume Translate ${TAG#translate-v}" --notes-file "$notes" --verify-tag --latest=false
+            --title "Lume Translate ${TAG#translate-v}" --notes-file "$notes" --verify-tag --draft

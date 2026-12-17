@@ -1,13 +1,14 @@
 name: Release
 
-# Optional: builds and signs a release APK from a tag with repository secrets, so a release no
-# longer depends on one computer. Setup and the secrets it needs: docs/RELEASING.md.
+# Optional: builds and signs a release APK from a tag with repository secrets. It creates a draft
+# release; the separately pinned update metadata key is held offline and signs manifests only after
+# the exact APK artifact is checked locally (see tools/finalize_signed_release.sh and docs/RELEASING.md).
 #
 # - Started by hand (Actions → Release → Run workflow) with a tag, or on every pushed `v*` tag
 #   when the repository variable LUME_RELEASE_FROM_CI is "true". Without that variable, tags
 #   pushed by a local release don't start it.
-# - Publishes the GitHub release only when the tag has none yet; a release that already exists
-#   is never changed. The APK and its checksum are always kept as a workflow artifact.
+# - Creates a draft release with all signed APK flavor assets. The exact update manifest is emitted
+#   as a workflow artifact but is not attached/published until an offline Ed25519 signature is added.
 on:
   push:
     tags: ["v*"]
@@ -32,13 +33,17 @@ jobs:
     timeout-minutes: 45
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      # Lume's public signing certificate. Override with the LUME_CERT_SHA256 variable if the key changes.
-      CERT_SHA256: ${{ vars.LUME_CERT_SHA256 || 'b1594cec70301bfd0f66d73d82e9bdcea6355b8df8d2abe50e1fc022629bd565' }}
+      # Public certificate fingerprint pinned by this distribution's release APKs.
+      CERT_SHA256: '5e350e02cdad96de98b0ffff8e941ea0210ad1bfa73a029f5d9282c9df2a79d1'
     steps:
       - name: Check the tag name
         run: |
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::'$TAG' is not a release tag like v1.2.3"
+          if [[ "$GITHUB_REPOSITORY" != "jiangnian-3/lume" ]]; then
+            echo "::error::Signed manifests are pinned to the jiangnian-3/lume distribution repository"
+            exit 1
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "::error::'$TAG' is not a release tag like v1.2.3 or v1.2.3-zh"
             exit 1
           fi
 
@@ -47,6 +52,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.TAG }}
+
+      - name: Verify signed hosts metadata
+        run: python3 tools/verify_hosts_signature.py
 
       - name: Check the signing secrets
         env:
@@ -110,12 +118,7 @@ jobs:
           ORG_GRADLE_PROJECT_LUME_KEY_PASSWORD: ${{ secrets.LUME_KEY_PASSWORD }}
         run: ./gradlew --no-configuration-cache :app:clean :app:assembleFullRelease :app:assembleMangaRelease :app:assembleRanobeRelease
 
-      - name: Remove the keystore and app keys
-        if: always()
-        run: rm -f "$RUNNER_TEMP/lume-release.jks" local.properties
-
-      # One APK per flavor: lume-vX.Y.Z-<flavor>.apk, each with its .sha256. The in-app updater
-      # picks the asset of its own flavor (AppUpdater.pickApk).
+      # Each flavor stays on the same package id and release certificate; the updater only offers its matching asset.
       - name: Check the signature, version and profile
         run: |
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
@@ -138,24 +141,44 @@ jobs:
             echo "$name: $(stat -c %s "dist/$name") bytes"
           done
 
+      - name: Create update manifest for offline signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          version_name="${TAG#v}"
+          version_code="$(sed -n 's/^lume\.versionCode=\([0-9][0-9]*\)$/\1/p' gradle.properties)"
+          test -n "$version_code"
+          python3 tools/create_update_manifest.py --kind app --tag "$TAG" --version-name "$version_name" \
+            --version-code "$version_code" --apk-root app/build/outputs/apk --output dist/lume-updates.json
+          echo "Unsigned metadata is only a workflow artifact until signed offline and attached to the draft release."
+
+      - name: Remove the keystore and app keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/lume-release.jks" local.properties
+
       - uses: actions/upload-artifact@v7
         with:
           name: lume-${{ env.TAG }}
           path: dist/
 
-      # The full APK is uploaded first and the manga and ranobe ones after it: updaters from before
-      # 1.0 take the first APK of a release, so they move to the full build (a superset of what they had).
-      - name: Publish the GitHub release
+      # Keep the release as a draft until the manifest artifact is signed offline with the
+      # separately pinned metadata key and attached by tools/finalize_signed_release.sh.
+      - name: Create draft release with signed APKs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "::notice::Release $TAG already exists; left as it is. The APKs are in the workflow artifact."
+            echo "::notice::Release $TAG already exists; left as it is. Sign the workflow artifact and finish the draft explicitly."
             exit 0
           fi
           notes="docs/releases/$TAG.md"
+          if [ ! -f "$notes" ]; then
+            base_tag="$(printf '%s' "$TAG" | sed -E 's/^(v[0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$/\1/')"
+            notes="docs/releases/$base_tag.md"
+          fi
           [ -f "$notes" ] || { echo "::error::No release notes at $notes"; exit 1; }
-          gh release create "$TAG" "dist/lume-$TAG-full.apk" "dist/lume-$TAG-full.apk.sha256" \
-            --title "Lume ${TAG#v}" --notes-file "$notes" --verify-tag --latest
-          gh release upload "$TAG" "dist/lume-$TAG-manga.apk" "dist/lume-$TAG-manga.apk.sha256" \
-            "dist/lume-$TAG-ranobe.apk" "dist/lume-$TAG-ranobe.apk.sha256"
+          gh release create "$TAG" \
+            "dist/lume-$TAG-full.apk" "dist/lume-$TAG-full.apk.sha256" \
+            "dist/lume-$TAG-manga.apk" "dist/lume-$TAG-manga.apk.sha256" \
+            "dist/lume-$TAG-ranobe.apk" "dist/lume-$TAG-ranobe.apk.sha256" \
+            --title "Lume ${TAG#v}" --notes-file "$notes" --verify-tag --draft

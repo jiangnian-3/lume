@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<body>
+  <ul>
+    <li class="gallary_item">
+      <a href="https://evil.example/photos-index-aid-99999.html" title="外链不能作为作品"></a>
+      <img src="javascript:alert(1)" alt="危险封面">
+    </li>
+    <li class="gallary_item">
+      <a href="/photos-index-aid-12345.html" title="安全作品"></a>
+      <img src="file:///etc/passwd" alt="危险封面">
+    </li>
+  </ul>
+  <script>
+    var fast_img_host = "//img.example.test/";
+    var imglist = [
+      {url: fast_img_host + "gallery/12345/0001.jpg"},
+      {url: "javascript:alert(1)"},
+      {url: "data:image/png;base64,AAAA"},
+      {url: "file:///etc/passwd"},
+      {url: "ftp://cdn.example.test/legacy.jpg"},
+      {url: "https://user:secret@cdn.example.test/private.jpg"},
+      {url: "https://cdn.example.test/gallery/12345/0002.webp"}
+    ];
+  </script>
+</body>
+</html>

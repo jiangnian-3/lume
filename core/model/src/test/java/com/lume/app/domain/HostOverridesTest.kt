@@ -38,9 +38,23 @@ class HostOverridesTest {
                 "c" to HostEntry(apiBase = "ftp://api.example.com"),
                 "d" to HostEntry(apiBase = "not a url"),
                 "e" to HostEntry(apiBase = "https://localhost/api"),
+                "f" to HostEntry(apiBase = "https://api.example.com:8443/api"),
+                "g" to HostEntry(apiBase = "https://api.example.com/api?token=x"),
+                "h" to HostEntry(apiBase = "https://api.example.com/api#fragment"),
+                "i" to HostEntry(apiBase = "https://api.example.com/a/../b"),
             ),
         )
         assertTrue(HostOverrides.sanitize(file, lib).sources.isEmpty())
+    }
+
+    @Test
+    fun addressOverridesAreOriginOnlyHttpsUrlsWithoutPortQueryFragmentOrTraversal() {
+        assertTrue(HostOverrides.acceptableUrl("https://api.example.org/v1", signIn = false))
+        assertTrue(HostOverrides.acceptableUrl("HTTPS://API.EXAMPLE.ORG/v1", signIn = false))
+        assertTrue(!HostOverrides.acceptableUrl("https://api.example.org:8443/v1", signIn = false))
+        assertTrue(!HostOverrides.acceptableUrl("https://api.example.org/v1?token=demo", signIn = false))
+        assertTrue(!HostOverrides.acceptableUrl("https://api.example.org/v1#anchor", signIn = false))
+        assertTrue(!HostOverrides.acceptableUrl("https://api.example.org/v1/../admin", signIn = false))
     }
 
     @Test

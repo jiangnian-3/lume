@@ -1,0 +1,26 @@
+{
+  "code": 200,
+  "message": "success",
+  "results": {
+    "total": 21,
+    "limit": 20,
+    "offset": 0,
+    "list": [
+      {
+        "name": "海贼王",
+        "alias": "航海王,ONE PIECE",
+        "path_word": "haizeiwang",
+        "cover": "https://images.example.test/haizeiwang/cover.webp",
+        "author": [{"name": "尾田栄一郎"}],
+        "popular": 1200
+      },
+      {
+        "name": "海贼王外传",
+        "path_word": "haizeiwang-waichuan",
+        "cover": "//images.example.test/haizeiwang-waichuan/cover.webp",
+        "author": [{"name": "作者乙"}],
+        "popular": 100
+      }
+    ]
+  }
+}

@@ -95,6 +95,8 @@ class AppPreferences(
     private val dohKey = stringPreferencesKey("dns_over_https")
     private val remoteHostsKey = booleanPreferencesKey("remote_hosts")
     private val hostsFetchedAtKey = longPreferencesKey("hosts_fetched_at")
+    private val hostsConfigVersionKey = longPreferencesKey("hosts_config_version")
+    private val hostsConfigSha256Key = stringPreferencesKey("hosts_config_sha256")
     private val translateLabelsKey = booleanPreferencesKey("translate_chapter_labels")
     private val autoBackupDaysKey = intPreferencesKey("auto_backup_days")
     private val autoBackupKeepKey = intPreferencesKey("auto_backup_keep")
@@ -139,6 +141,10 @@ class AppPreferences(
     /** When the hosts file was last downloaded (epoch millis), 0 if never. */
     val hostsFetchedAt: StateFlow<Long> = state { it[hostsFetchedAtKey] ?: 0L }
 
+    /** Highest signed source-address document generation ever accepted on this installation. */
+    val hostsConfigVersion: StateFlow<Long> = state { it[hostsConfigVersionKey] ?: 0L }
+    val hostsConfigSha256: StateFlow<String> = state { it[hostsConfigSha256Key].orEmpty() }
+
     /** Russian-only chapter labels ("Том 1 Глава 5") are shown in the app language. */
     val translateChapterLabels: StateFlow<Boolean> = state { it[translateLabelsKey] ?: true }
 
@@ -153,6 +159,18 @@ class AppPreferences(
     suspend fun setRemoteHosts(value: Boolean) = put(remoteHostsKey, value)
 
     suspend fun setHostsFetchedAt(value: Long) = put(hostsFetchedAtKey, value)
+
+    suspend fun setHostsConfigVersion(value: Long) = put(hostsConfigVersionKey, value)
+    suspend fun setHostsConfigSha256(value: String) = put(hostsConfigSha256Key, value)
+    suspend fun setHostsConfig(version: Long, sha256: String) {
+        context.appDataStore.edit { prefs ->
+            val previous = prefs[hostsConfigVersionKey] ?: 0L
+            if (version >= previous) {
+                prefs[hostsConfigVersionKey] = version
+                prefs[hostsConfigSha256Key] = sha256
+            }
+        }
+    }
 
     suspend fun setTranslateChapterLabels(value: Boolean) = put(translateLabelsKey, value)
 

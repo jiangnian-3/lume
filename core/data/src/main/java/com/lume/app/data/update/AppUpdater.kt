@@ -8,6 +8,7 @@ import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.lume.app.BuildConfig
+import com.lume.app.data.backup.readCapped
 import com.lume.app.data.network.AppHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -39,8 +40,10 @@ data class AppRelease(
     val pageUrl: String,
     val apkUrl: String?,
     val apkSize: Long,
-    /** The asset's SHA-256 in hex as GitHub reports it, or null for older releases. */
+    /** The asset's SHA-256 in hex, signed by the release key in the update manifest. */
     val apkSha256: String? = null,
+    val versionCode: Long = 0,
+    val tag: String = "",
 )
 
 sealed interface UpdateState {
@@ -79,6 +82,10 @@ class AppUpdater(
      * newest release whose tag starts with it, published apart from Lume and never marked latest.
      */
     private val tagPrefix: String? = null,
+    /** Android application id expected in the signed manifest (the optional add-on uses its own). */
+    private val packageName: String = BuildConfig.APPLICATION_ID,
+    /** Installed package version code; the signed manifest version code is the rollback gate. */
+    private val currentVersionCode: () -> Long = { BuildConfig.VERSION_CODE.toLong() },
 ) {
     private val prefs = app.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
@@ -120,8 +127,10 @@ class AppUpdater(
                 val release = withContext(Dispatchers.IO) { fetchLatest() }
                 prefs.edit { putLong(KEY_LAST_CHECK, System.currentTimeMillis()) }
                 val current = currentVersion()
-                if (release != null && (current == null || isNewer(release.version, current))) UpdateState.Available(release, manual)
-                else UpdateState.UpToDate
+                val currentCode = currentVersionCode()
+                if (release != null && (currentCode > 0L && release.versionCode > currentCode || currentCode <= 0L && (current == null || isNewer(release.version, current)))) {
+                    UpdateState.Available(release, manual)
+                } else UpdateState.UpToDate
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -174,13 +183,64 @@ class AppUpdater(
     }
 
     private fun fetchLatest(): AppRelease? {
-        val prefix = tagPrefix ?: return getJson(LATEST_URL)?.let { parseRelease(it.jsonObject, flavor) }
-        // The tags, not the release list: Lume releases after the last add-on one can't page it out.
-        val refs = getJson("$API_URL/git/matching-refs/tags/$prefix") as? JsonArray ?: return null
-        val tag = newestTag(refs.mapNotNull { (it as? JsonObject)?.get("ref")?.let { r -> (r as? JsonPrimitive)?.contentOrNull } }, prefix)
-            ?: return null
-        return getJson("$API_URL/releases/tags/$tag")?.let { parseRelease(it.jsonObject, flavor, prefix) }
+        val prefix = tagPrefix
+        val release = if (prefix == null) {
+            getJson(LATEST_URL)?.jsonObject
+        } else {
+            // The tags, not the release list: add-on releases aren't marked latest and can be paged out.
+            val refs = getJson("$API_URL/git/matching-refs/tags/$prefix") as? JsonArray ?: return null
+            val tag = newestTag(refs.mapNotNull { (it as? JsonObject)?.get("ref")?.let { r -> (r as? JsonPrimitive)?.contentOrNull } }, prefix)
+                ?: return null
+            getJson("$API_URL/releases/tags/$tag")?.jsonObject
+        } ?: return null
+        return fetchSignedManifestRelease(release, flavor, prefix, packageName)
     }
+
+    private fun fetchSignedManifestRelease(
+        release: JsonObject,
+        flavor: String,
+        prefix: String?,
+        expectedPackage: String,
+    ): AppRelease? {
+        fun JsonObject.string(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
+        if (release["draft"]?.let { (it as? JsonPrimitive)?.booleanOrNull } == true ||
+            release["prerelease"]?.let { (it as? JsonPrimitive)?.booleanOrNull } == true
+        ) return null
+        val tag = release.string("tag_name") ?: return null
+        if (prefix != null && !tag.startsWith(prefix)) return null
+        val manifestName = if (prefix == null) "lume-updates.json" else "lume-translate-updates.json"
+        val assets = (release["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val manifestAsset = assets.firstOrNull { it.string("name") == manifestName } ?: return null
+        val signatureAsset = assets.firstOrNull { it.string("name") == "$manifestName.sig" } ?: return null
+        val manifestUrl = manifestAsset.string("browser_download_url")?.takeIf(::isTrustedReleaseAssetUrl) ?: return null
+        val signatureUrl = signatureAsset.string("browser_download_url")?.takeIf(::isTrustedReleaseAssetUrl) ?: return null
+        val manifestBytes = downloadMetadata(manifestUrl, MAX_UPDATE_MANIFEST_BYTES) ?: return null
+        val signatureEnvelope = downloadMetadata(signatureUrl, MAX_UPDATE_SIGNATURE_BYTES)?.toString(Charsets.UTF_8)?.trim() ?: return null
+        return parseSignedUpdateManifest(
+            bytes = manifestBytes,
+            signatureEnvelope = signatureEnvelope,
+            flavor = flavor,
+            tagPrefix = prefix,
+            expectedPackage = expectedPackage,
+            expectedTag = tag,
+            notes = release.string("body").orEmpty(),
+            pageUrl = release.string("html_url").orEmpty(),
+        )
+    }
+
+    private fun downloadMetadata(url: String, maxBytes: Int): ByteArray? {
+        if (!isTrustedReleaseAssetUrl(url)) return null
+        val request = Request.Builder().url(url).header("User-Agent", "Lume/${BuildConfig.VERSION_NAME}").build()
+        return runCatching {
+            http.okHttp.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val responseBody = response.body
+                if (responseBody.contentLength() > maxBytes) return null
+                responseBody.byteStream().use { it.readCapped(maxBytes.toLong()) }
+            }
+        }.getOrNull()
+    }
+
 
     /** A GitHub API answer, or null for 404 (no release yet). */
     private fun getJson(url: String): JsonElement? {
@@ -231,15 +291,16 @@ class AppUpdater(
                     }
                 }
             }
-            // A cut-off or altered file must never reach the installer.
-            if (release.apkSize > 0 && read != release.apkSize) {
+            // A cut-off or altered file must never reach the installer. Signed manifests require
+            // an exact byte count and SHA-256; a missing field is a hard failure, not a fallback.
+            if (release.apkSize <= 0L || read != release.apkSize) {
                 part.delete()
                 throw IOException("The download is incomplete ($read of ${release.apkSize} bytes)")
             }
             val sha = digest.digest().joinToString("") { "%02x".format(it) }
-            if (release.apkSha256 != null && !release.apkSha256.equals(sha, ignoreCase = true)) {
+            if (release.apkSha256.isNullOrBlank() || !release.apkSha256.equals(sha, ignoreCase = true)) {
                 part.delete()
-                throw IOException("The download doesn't match the release checksum")
+                throw IOException("The download doesn't match the signed release checksum")
             }
         }
         if (!part.renameTo(target)) throw IOException("Can't save the update")
@@ -247,14 +308,59 @@ class AppUpdater(
     }
 
     private companion object {
-        const val API_URL = "https://api.github.com/repos/TheMiracleOfKein/lume"
+        const val API_URL = "https://api.github.com/repos/jiangnian-3/lume"
         const val LATEST_URL = "$API_URL/releases/latest"
         const val APK_MIME = "application/vnd.android.package-archive"
+        const val UPDATE_MANIFEST_SCHEMA = 1L
+        const val MAX_UPDATE_MANIFEST_BYTES = 64 * 1024
+        const val MAX_UPDATE_SIGNATURE_BYTES = 4096
         const val KEY_AUTO = "auto_check"
         const val KEY_LAST_CHECK = "last_check"
         const val KEY_SKIPPED = "skipped_version"
         const val AUTO_INTERVAL_MS = 6 * 60 * 60 * 1000L
     }
+}
+
+internal fun parseSignedUpdateManifest(
+    bytes: ByteArray,
+    signatureEnvelope: String,
+    flavor: String,
+    tagPrefix: String?,
+    expectedPackage: String,
+    expectedTag: String,
+    notes: String = "",
+    pageUrl: String = "",
+    verify: (ByteArray, String) -> Boolean = SignedMetadataVerifier::verify,
+): AppRelease? {
+    if (bytes.isEmpty() || bytes.size > 64 * 1024 || !verify(bytes, signatureEnvelope)) return null
+    val manifest = runCatching {
+        kotlinx.serialization.json.Json { ignoreUnknownKeys = false; isLenient = false }
+            .parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
+    }.getOrNull() ?: return null
+    if (manifest.keys != setOf("schemaVersion", "packageName", "tag", "versionName", "versionCode", "assets")) return null
+    fun JsonObject.string(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
+    if ((manifest["schemaVersion"] as? JsonPrimitive)?.longOrNull != 1L ||
+        manifest.string("packageName") != expectedPackage || manifest.string("tag") != expectedTag
+    ) return null
+    if (tagPrefix != null && !expectedTag.startsWith(tagPrefix)) return null
+    val version = manifest.string("versionName") ?: return null
+    val expectedVersion = if (tagPrefix == null) expectedTag.removePrefix("v").removePrefix("V") else expectedTag.removePrefix(tagPrefix)
+    if (version != expectedVersion) return null
+    val versionCode = (manifest["versionCode"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0L } ?: return null
+    val assets = manifest["assets"] as? JsonObject ?: return null
+    val allowedFlavors = if (tagPrefix == null) setOf("full", "manga", "ranobe") else setOf("translate")
+    if (flavor !in allowedFlavors || assets.keys.any { it !in allowedFlavors } || flavor !in assets) return null
+    val asset = assets[flavor] as? JsonObject ?: return null
+    if (asset.keys != setOf("name", "url", "size", "sha256")) return null
+    val expectedName = if (tagPrefix == null) "lume-$expectedTag-$flavor.apk" else "lume-$expectedTag.apk"
+    if (asset.string("name") != expectedName) return null
+    val url = asset.string("url")?.takeIf(::isTrustedApkUrl) ?: return null
+    val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+    val expectedPath = "/jiangnian-3/lume/releases/download/$expectedTag/$expectedName"
+    if (uri.path != expectedPath) return null
+    val size = (asset["size"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0L } ?: return null
+    val sha = asset.string("sha256")?.lowercase()?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } } ?: return null
+    return AppRelease(version, notes, pageUrl, url, size, sha, versionCode, expectedTag)
 }
 
 /**
@@ -315,11 +421,17 @@ internal fun parseRelease(obj: JsonObject, flavor: String = "full", tagPrefix: S
 }
 
 /** Only release assets of Lume's own GitHub repository are downloaded, over HTTPS. */
-internal fun isTrustedApkUrl(url: String): Boolean {
+internal fun isTrustedReleaseAssetUrl(url: String): Boolean {
     val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
-    return uri.scheme == "https" && uri.host == "github.com" &&
-        uri.path.orEmpty().startsWith("/TheMiracleOfKein/lume/releases/download/")
+    return uri.scheme == "https" && uri.host == "github.com" && uri.userInfo == null && uri.port == -1 &&
+        uri.query == null && uri.fragment == null &&
+        uri.path.orEmpty().startsWith("/jiangnian-3/lume/releases/download/") &&
+        uri.path.orEmpty().split('/').none { it == ".." }
 }
+
+/** Only an APK asset (not a metadata URL) is a valid install candidate. */
+internal fun isTrustedApkUrl(url: String): Boolean =
+    isTrustedReleaseAssetUrl(url) && runCatching { java.net.URI(url).path.orEmpty().endsWith(".apk", ignoreCase = true) }.getOrDefault(false)
 
 /**
  * True when [candidate] (like "0.7.5") is a later version than [current]. With equal numbers a

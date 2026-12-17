@@ -47,7 +47,6 @@ import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.spatial.CoordinateSpace
 import me.saket.telephoto.zoomable.spatial.SpatialOffset
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.math.max
 
 // Guided camera transitions share the reader's established 850 ms emphasized-decelerate motion.
 private const val GUIDED_PANEL_CAMERA_ANIMATION_MS = 850
@@ -197,7 +196,12 @@ internal fun PagedReader(
             .nestedScroll(edgeNotifier),
         key = { index -> vm.strip.getOrNull(index)?.key() ?: index },
     ) { index ->
-        val zoom = rememberZoomableState(ZoomSpec(maxZoomFactor = PAGED_MAX_ZOOM))
+        val zoom = rememberZoomableState(
+            ZoomSpec(
+                maxZoomFactor = PAGED_MAX_ZOOM,
+                minZoomFactor = if (settings.guidedPanels) GUIDED_PANEL_MIN_SCALE else 1f,
+            ),
+        )
         val itemKey = vm.strip.getOrNull(index)?.key()
         DisposableEffect(itemKey, zoom) {
             if (itemKey != null) zoomStates[itemKey] = zoom
@@ -364,14 +368,10 @@ private fun ZoomableState.panelMove(panel: PageRect): Pair<Float, ZoomFocalPoint
     val viewport = coordinateSystem.viewportSize
     if (content.width <= 0f || content.height <= 0f || viewport.width <= 0f || viewport.height <= 0f) return null
     if (panel.width <= 0f || panel.height <= 0f) return null
-    // Telephoto clamps translation while the whole image is smaller than its viewport. At least
-    // cover the viewport once so moving a panel to its center is possible; the shared scale helper
-    // only fills the selected panel further when the resulting crop remains small.
-    val pageCover = max(viewport.width / content.width, viewport.height / content.height)
-    val target = max(
-        guidedPanelScale(panel, content.width, content.height, viewport.width, viewport.height),
-        pageCover,
-    )
+    // The fit scale may be below 1x for a wide/tall panel. Guided mode permits that so the
+    // complete selected frame can fit; the old pageCover floor forced a crop even after containment.
+    val target = guidedPanelScale(panel, content.width, content.height, viewport.width, viewport.height)
+
     val centre = Offset((panel.left + panel.width / 2f) * content.width, (panel.top + panel.height / 2f) * content.height)
     return target to ZoomFocalPoint.moveToViewportCenter(SpatialOffset(centre, CoordinateSpace.ZoomableContent))
 }

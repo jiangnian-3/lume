@@ -6,6 +6,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /*
  * Design inspiration only: Mangaka/Kurenai Animated Chapters (GPL-3.0), for gutter-led reading
@@ -62,8 +63,8 @@ internal fun preferredWebtoonPanels(
 }
 
 /**
- * Screen-height slices for a full-bleed strip or an unusually tall detected band. Neighboring
- * slices overlap slightly so text near a boundary is never lost between camera stops.
+ * Screen-height fallback slices for a full-page or unsegmented strip. Neighboring
+ * slices overlap slightly so content near a boundary is never skipped between stops.
  */
 internal fun fallbackPanelRects(
     pageHeightPx: Float,
@@ -72,25 +73,37 @@ internal fun fallbackPanelRects(
     end: Float = 1f,
     overlap: Float = WEBTOON_PANEL_OVERLAP,
 ): List<PageRect> {
-    if (!pageHeightPx.isFinite() || pageHeightPx <= 0f || viewportHeightPx <= 0f) return listOf(PageRect.Full)
+    if (!pageHeightPx.isFinite() || pageHeightPx <= 0f ||
+        !viewportHeightPx.isFinite() || viewportHeightPx <= 0f
+    ) return listOf(PageRect.Full)
     val top = start.coerceIn(0f, 1f)
     val bottom = end.coerceIn(top, 1f)
     val spanPx = (bottom - top) * pageHeightPx
     val slicePx = min(spanPx, viewportHeightPx * WEBTOON_PANEL_VIEWPORT_FRACTION)
-    if (slicePx <= 0f || spanPx <= slicePx) return listOf(PageRect(0f, top, 1f, bottom))
-    val sliceFraction = slicePx / pageHeightPx
-    val step = sliceFraction * (1f - overlap.coerceIn(0f, 0.4f))
-    val count = ceil(((bottom - top - sliceFraction) / step).toDouble()).toInt()
-    val lastStart = bottom - sliceFraction
-    return (0..count).map { index ->
-        val sliceTop = min(top + index * step, lastStart)
-        PageRect(0f, sliceTop, 1f, min(sliceTop + sliceFraction, bottom))
-    }.distinctBy { it.top to it.bottom }
+    val remainingPx = spanPx - slicePx
+    if (slicePx <= 0f || remainingPx <= 0f) return listOf(PageRect(0f, top, 1f, bottom))
+
+    // Do not create a second camera stop for a tiny tail. It looks like the same image shifted a
+    // few centimetres; containing this slightly-taller-than-screen region is clearer and safer.
+    val minAdvancePx = viewportHeightPx * GUIDED_PANEL_MIN_VIEWPORT_ADVANCE
+    if (remainingPx < minAdvancePx) return listOf(PageRect(0f, top, 1f, bottom))
+
+    val maxStridePx = slicePx * (1f - overlap.coerceIn(0f, 0.4f))
+    if (!maxStridePx.isFinite() || maxStridePx <= 0f) return listOf(PageRect(0f, top, 1f, bottom))
+    val steps = ceil((remainingPx / maxStridePx).toDouble()).toInt().coerceAtLeast(1)
+    val stridePx = remainingPx / steps
+    if (stridePx < minAdvancePx) return listOf(PageRect(0f, top, 1f, bottom))
+
+    // Distribute starts evenly so the last slice is never snapped to a near-duplicate position.
+    return (0..steps).map { index ->
+        val sliceTop = top + (stridePx * index) / pageHeightPx
+        PageRect(0f, sliceTop, 1f, min(sliceTop + slicePx / pageHeightPx, bottom))
+    }
 }
 
 /**
- * Build a readable camera sequence from detected vertical bands, splitting bands taller than one
- * screen. If detection returned no useful split, use overlapping viewport-height fallbacks.
+ * Keep each detected panel whole. Only an undetected/full-page fallback is divided into screen-height
+ * slices; detector-bounded panels, including wide or tall panels, use contain framing instead.
  */
 internal fun webtoonPanelSequence(
     detected: List<PageRect>,
@@ -103,31 +116,37 @@ internal fun webtoonPanelSequence(
         val panel = ordered.single()
         val wholePage = panel.left <= PANEL_EDGE_TOLERANCE && panel.right >= 1f - PANEL_EDGE_TOLERANCE &&
             panel.top <= PANEL_EDGE_TOLERANCE && panel.bottom >= 1f - PANEL_EDGE_TOLERANCE
-        val needsFallback = wholePage || panel.height * pageHeightPx > viewportHeightPx * WEBTOON_PANEL_VIEWPORT_FRACTION
-        return if (needsFallback) {
-            fallbackPanelRects(pageHeightPx, viewportHeightPx, panel.top, panel.bottom)
-                .map { it.copy(left = panel.left, right = panel.right) }
-        } else {
-            listOf(panel)
-        }
+        return if (wholePage) fallbackPanelRects(pageHeightPx, viewportHeightPx) else listOf(panel)
     }
-    return ordered.flatMap { panel ->
-        if (panel.height * pageHeightPx > viewportHeightPx * WEBTOON_PANEL_VIEWPORT_FRACTION) {
-            fallbackPanelRects(pageHeightPx, viewportHeightPx, panel.top, panel.bottom)
-                .map { it.copy(left = panel.left, right = panel.right) }
-        } else {
-            listOf(panel)
-        }
-    }.sortedWith(compareBy<PageRect> { it.top }.thenBy { it.left })
+    return ordered
 }
 
 
+/** Estimate the centered auto-camera zoom for a normalized frame at the fitted page baseline. */
+internal fun guidedPanelCameraScale(
+    panel: PageRect,
+    pageAspect: Float,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+): Float? {
+    if (!pageAspect.isFinite() || pageAspect <= 0f ||
+        !viewportWidthPx.isFinite() || viewportWidthPx <= 0f ||
+        !viewportHeightPx.isFinite() || viewportHeightPx <= 0f ||
+        !panel.width.isFinite() || !panel.height.isFinite() || panel.width <= 0f || panel.height <= 0f
+    ) return null
+    val viewportAspect = viewportWidthPx / viewportHeightPx
+    val pageFitScale = min(1f, viewportAspect / pageAspect)
+    if (!pageFitScale.isFinite() || pageFitScale <= 0f) return null
+    val widthFit = viewportAspect / (pageAspect * pageFitScale * panel.width)
+    val heightFit = 1f / (pageFitScale * panel.height)
+    val containScale = min(widthFit, heightFit)
+    if (!containScale.isFinite() || containScale <= 0f) return null
+    return min(containScale, GUIDED_PANEL_MAX_SCALE) * GUIDED_PANEL_FILL
+}
+
 /**
- * Split an unusually wide panel into overlapping, viewport-shaped camera stops.
- *
- * A landscape panel on a portrait display cannot be both shown whole and fill the screen height.
- * Containing it leaves most of the viewport empty; cropping it to fit loses the sides. These
- * horizontal slices instead visit the whole panel in reading order, with overlap at each boundary.
+ * Return a readable sequence without slicing a semantic panel into half-panel windows. Adjacent
+ * target boxes whose fitted camera windows would be almost identical are merged into one union.
  */
 internal fun guidedPanelStops(
     panels: List<PageRect>,
@@ -135,48 +154,55 @@ internal fun guidedPanelStops(
     viewportWidthPx: Float,
     viewportHeightPx: Float,
     order: PanelOrder,
-    overlap: Float = GUIDED_PANEL_SLICE_OVERLAP,
 ): List<PageRect> {
-    val viewportAspect = viewportWidthPx / viewportHeightPx
+    val valid = panels.filter {
+        it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() &&
+            it.width > 0f && it.height > 0f
+    }
+    if (valid.isEmpty()) return emptyList()
     if (!pageAspect.isFinite() || pageAspect <= 0f ||
         !viewportWidthPx.isFinite() || viewportWidthPx <= 0f ||
-        !viewportHeightPx.isFinite() || viewportHeightPx <= 0f ||
-        !viewportAspect.isFinite() || viewportAspect <= 0f
-    ) return panels
-    val result = ArrayList<PageRect>()
-    for (panel in panels) {
-        if (!panel.left.isFinite() || !panel.top.isFinite() || !panel.right.isFinite() || !panel.bottom.isFinite() ||
-            panel.width <= 0f || panel.height <= 0f
-        ) continue
-        val panelAspect = pageAspect * panel.width / panel.height
-        if (panelAspect <= viewportAspect * GUIDED_PANEL_SPLIT_ASPECT_THRESHOLD) {
-            result += panel
-            continue
+        !viewportHeightPx.isFinite() || viewportHeightPx <= 0f
+    ) return valid
+
+    val rows = orderedWebtoonPanelRows(valid)
+    val ordered = when (order) {
+        PanelOrder.Vertical, PanelOrder.LeftToRight -> rows.flatten()
+        PanelOrder.RightToLeft -> rows.flatMap { row -> row.sortedByDescending { it.left } }
+    }
+    val viewportAspect = viewportWidthPx / viewportHeightPx
+
+    // Estimate target zoom at the base scale used to fit the page inside its viewport.
+    fun cameraScale(panel: PageRect): Float =
+        guidedPanelCameraScale(panel, pageAspect, viewportWidthPx, viewportHeightPx) ?: 0f
+
+    fun nearlySameCamera(a: PageRect, b: PageRect): Boolean {
+        val scaleA = cameraScale(a)
+        val scaleB = cameraScale(b)
+        val smallerScale = min(scaleA, scaleB)
+        if (!smallerScale.isFinite() || smallerScale <= 0f) return false
+        val scaleRatio = max(scaleA, scaleB) / smallerScale
+        if (!scaleRatio.isFinite() || scaleRatio > GUIDED_PANEL_MERGE_MAX_SCALE_RATIO) return false
+
+        val pageFitScale = min(1f, viewportAspect / pageAspect)
+        val deltaX = abs((a.left + a.right - b.left - b.right) * 0.5f * pageAspect * pageFitScale * smallerScale / viewportAspect)
+        val deltaY = abs((a.top + a.bottom - b.top - b.bottom) * 0.5f * pageFitScale * smallerScale)
+        return sqrt(deltaX * deltaX + deltaY * deltaY) < GUIDED_PANEL_MIN_VIEWPORT_ADVANCE
+    }
+
+    val result = ArrayList<PageRect>(ordered.size)
+    for (panel in ordered) {
+        var merged = panel
+        while (result.isNotEmpty() && nearlySameCamera(result.last(), merged)) {
+            val previous = result.removeAt(result.lastIndex)
+            merged = PageRect(
+                left = min(previous.left, merged.left),
+                top = min(previous.top, merged.top),
+                right = max(previous.right, merged.right),
+                bottom = max(previous.bottom, merged.bottom),
+            )
         }
-        val sliceWidth = panel.height * viewportAspect * GUIDED_PANEL_FILL / pageAspect
-        if (!sliceWidth.isFinite() || sliceWidth <= 0f || sliceWidth >= panel.width) {
-            result += panel
-            continue
-        }
-        val stride = sliceWidth * (1f - overlap.coerceIn(0.05f, 0.4f))
-        val starts = ArrayList<Float>()
-        if (order == PanelOrder.RightToLeft) {
-            var left = panel.right - sliceWidth
-            while (true) {
-                starts += left
-                if (left <= panel.left + 0.0001f) break
-                left = max(panel.left, left - stride)
-            }
-        } else {
-            var left = panel.left
-            val lastLeft = panel.right - sliceWidth
-            while (true) {
-                starts += left
-                if (left >= lastLeft - 0.0001f) break
-                left = min(lastLeft, left + stride)
-            }
-        }
-        result += starts.map { left -> PageRect(left, panel.top, min(panel.right, left + sliceWidth), panel.bottom) }
+        result += merged
     }
     return result
 }
@@ -204,7 +230,11 @@ internal fun guidedSwipeDelta(distancePx: Float, thresholdPx: Float = 56f): Int?
     else -> -1
 }
 
-/** Scale to fill the viewport when the crop stays small; otherwise preserve the entire frame. */
+/**
+ * Compute a centered camera scale that contains the entire detected frame. It never uses cover
+ * scaling: a short or wide panel is allowed to leave empty space rather than lose artwork/text.
+ * Small panels are capped at a modest automatic zoom relative to the page's displayed size.
+ */
 internal fun guidedPanelScale(
     panel: PageRect,
     pageWidthPx: Float,
@@ -213,17 +243,15 @@ internal fun guidedPanelScale(
     viewportHeightPx: Float,
 ): Float {
     if (!pageWidthPx.isFinite() || !pageHeightPx.isFinite() || pageWidthPx <= 0f || pageHeightPx <= 0f ||
-        !viewportWidthPx.isFinite() || !viewportHeightPx.isFinite() || viewportWidthPx <= 0f || viewportHeightPx <= 0f
+        !viewportWidthPx.isFinite() || !viewportHeightPx.isFinite() || viewportWidthPx <= 0f || viewportHeightPx <= 0f ||
+        !panel.width.isFinite() || !panel.height.isFinite() || panel.width <= 0f || panel.height <= 0f
     ) return 1f
     val widthFit = viewportWidthPx / (pageWidthPx * panel.width).coerceAtLeast(1f)
     val heightFit = viewportHeightPx / (pageHeightPx * panel.height).coerceAtLeast(1f)
     val containScale = min(widthFit, heightFit)
-    val coverScale = max(widthFit, heightFit)
-    val coverWidthRatio = coverScale * GUIDED_PANEL_FILL * panel.width * pageWidthPx / viewportWidthPx
-    val coverHeightRatio = coverScale * GUIDED_PANEL_FILL * panel.height * pageHeightPx / viewportHeightPx
-    val canCropSafely = max(coverWidthRatio, coverHeightRatio) <= GUIDED_PANEL_MAX_OVERSCAN
-    val target = if (canCropSafely) coverScale else containScale
-    return (target * GUIDED_PANEL_FILL).coerceIn(GUIDED_PANEL_MIN_SCALE, GUIDED_PANEL_MAX_SCALE)
+    if (!containScale.isFinite() || containScale <= 0f) return 1f
+    return (min(containScale, GUIDED_PANEL_MAX_SCALE) * GUIDED_PANEL_FILL)
+        .coerceAtLeast(GUIDED_PANEL_MIN_SCALE)
 }
 
 /** A pixel-space rectangle used by the guided camera and its hard viewport mask. */
@@ -331,10 +359,9 @@ private const val WEBTOON_PANEL_OVERLAP = 0.12f
 private const val PANEL_ROW_TOP_TOLERANCE = 0.08f
 private const val PANEL_EDGE_TOLERANCE = 0.02f
 private const val WEBTOON_FULL_WIDTH_FRACTION = 0.92f
-/** Leave only a small frame around the selected panel; the mask supplies the hard edge. */
-private const val GUIDED_PANEL_FILL = 0.98f
-private const val GUIDED_PANEL_SLICE_OVERLAP = 0.18f
-private const val GUIDED_PANEL_SPLIT_ASPECT_THRESHOLD = 1.12f
-internal const val GUIDED_PANEL_MIN_SCALE = 0.25f
-internal const val GUIDED_PANEL_MAX_SCALE = 12f
-internal const val GUIDED_PANEL_MAX_OVERSCAN = 1.12f
+/** Leave a visible safety margin around the complete selected panel. */
+private const val GUIDED_PANEL_FILL = 0.94f
+internal const val GUIDED_PANEL_MIN_SCALE = 0.01f
+internal const val GUIDED_PANEL_MAX_SCALE = 2.5f
+internal const val GUIDED_PANEL_MIN_VIEWPORT_ADVANCE = 0.25f
+private const val GUIDED_PANEL_MERGE_MAX_SCALE_RATIO = 1.2f

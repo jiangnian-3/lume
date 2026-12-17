@@ -1,0 +1,25 @@
+{
+  "total": 2,
+  "limit": 100,
+  "offset": 0,
+  "list": [
+    {
+      "index": 0,
+      "uuid": "chapter-uuid-1",
+      "ordered": 10,
+      "name": "第1话",
+      "comic_path_word": "haizeiwang",
+      "group_path_word": "default",
+      "datetime_created": "2025-01-02"
+    },
+    {
+      "index": 1,
+      "uuid": "chapter-uuid-2",
+      "ordered": 20,
+      "name": "第2话",
+      "comic_path_word": "haizeiwang",
+      "group_path_word": "default",
+      "datetime_created": "2025-01-03"
+    }
+  ]
+}

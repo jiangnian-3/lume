@@ -1,0 +1,11 @@
+{
+  "chapter": {
+    "uuid": "chapter-uuid-1",
+    "contents": [
+      {"url": "https://images.example.test/chapter/page-a.webp"},
+      {"url": "https://images.example.test/chapter/page-b.webp"},
+      {"url": "https://images.example.test/chapter/page-c.webp"}
+    ],
+    "words": [2, 0, 1]
+  }
+}

@@ -4,10 +4,12 @@ import com.lume.app.data.network.AntiBot
 import com.lume.app.data.network.AppHttp
 import com.lume.app.data.network.ImageReferers
 import com.lume.app.data.network.SourceHttpException
+import com.lume.app.domain.ImageBytes
 import com.lume.app.domain.CatalogSource
 import com.lume.app.domain.CloudflareException
 import com.lume.app.domain.PackIndex
 import com.lume.app.domain.SourceFilter
+import com.lume.app.domain.SourceFetchException
 import com.lume.app.domain.SourceLoginRequiredException
 import com.lume.app.domain.SourceManifest
 import com.lume.app.domain.include
@@ -165,29 +167,84 @@ class LiveSourcesTest {
                 recorder.stop()
             }
             notes += "chapters=${chapters.size}"
-            val chapter = chapters.last() // usually the oldest → most likely free
-            recorder?.phase("pages")
-            val pages = runCatching { source.requireComic().getPages(chapter) }.also { recorder?.stop() }.getOrThrow()
-            if (pages.isEmpty()) return@runBlocking Report(id, Status.FAIL, notes + "no pages")
+            val candidates = mutableListOf(chapterTitle to chapters)
+            for (other in popular.items.map { it.id }.distinct().filterNot { it == chapterTitle }.take(4)) {
+                val otherChapters = source.getChapters(other)
+                if (otherChapters.isNotEmpty()) candidates += other to otherChapters
+            }
+            var pages: List<com.lume.app.domain.ComicPage>? = null
+            var pageTitleId = chapterTitle
+            var failedPageCandidates = 0
+            for ((candidateTitle, candidateChapters) in candidates) {
+                recorder?.phase("pages")
+                val result = try {
+                    source.requireComic().getPages(candidateChapters.last())
+                } catch (e: SourceFetchException) {
+                    failedPageCandidates++
+                    emptyList()
+                } finally {
+                    recorder?.stop()
+                }
+                if (result.isNotEmpty()) {
+                    pages = result
+                    pageTitleId = candidateTitle
+                    break
+                }
+            }
+            if (pages.isNullOrEmpty()) {
+                return@runBlocking Report(id, Status.FAIL, notes + "no readable pages in first ${candidates.size} titles")
+            }
             notes += "pages=${pages.size}"
+            if (failedPageCandidates > 0) {
+                warn = true
+                notes += "pages failed for $failedPageCandidates earlier title candidate(s)"
+            }
+            if (pageTitleId != chapterTitle) notes += "reader sample from another title"
+            if (recorder != null && pageTitleId != chapterTitle) {
+                // Keep the final details, chapters, and pages fixtures from one readable title.
+                recorder.phase("details")
+                source.getTitle(pageTitleId)
+                recorder.stop()
+                recorder.phase("chapters")
+                source.getChapters(pageTitleId)
+                recorder.stop()
+            }
             referers.learn(pages.first().imageUrl, source.manifest)
             val imageUrl = pages.first().imageUrl
-            val request = Request.Builder().url(imageUrl)
-                .header("User-Agent", http.userAgent)
-                .apply { referers.refererFor(hostOf(imageUrl))?.let { header("Referer", it) } }
-                .build()
-            // No cookies: the Android OkHttp artifact can't parse a `Domain=` cookie off-device (CDNs set them).
-            http.okHttp.newBuilder().cookieJar(CookieJar.NO_COOKIES).build().newCall(request).execute().use { response ->
-                val type = response.header("Content-Type").orEmpty()
-                if (!response.isSuccessful &&
-                    AntiBot.isGeoBlocked(response.header("Server"), response.peekBody(16_384).string())
-                ) {
-                    return@runBlocking Report(id, Status.SKIP, notes + "image CDN geo-blocked (${hostOf(imageUrl)})")
+            if (imageUrl.startsWith("lume-source-image:", ignoreCase = true)) {
+                val nativeRequest = NativeSourceImageUrls.parseImage(imageUrl)
+                    ?: return@runBlocking Report(id, Status.FAIL, notes + "native image URL is malformed")
+                if (nativeRequest.sourceId != source.manifest.id) {
+                    return@runBlocking Report(id, Status.FAIL, notes + "native image URL source mismatch")
                 }
-                if (!response.isSuccessful || !(type.startsWith("image/") || type.contains("octet-stream"))) {
-                    return@runBlocking Report(id, Status.FAIL, notes + "image HTTP ${response.code} $type from ${hostOf(imageUrl)}")
+                val provider = source as? SourceImageBytes
+                    ?: return@runBlocking Report(id, Status.FAIL, notes + "native image provider unavailable")
+                val bytes = provider.fetchImageBytes(nativeRequest)
+                val extension = ImageBytes.extension(bytes)
+                    ?: return@runBlocking Report(id, Status.FAIL, notes + "native restored bytes are not a recognized image (${bytes.size} bytes)")
+                notes += "native image restored ($extension, ${bytes.size} bytes)"
+            } else {
+                referers.learn(imageUrl, source.manifest)
+                val request = Request.Builder().url(imageUrl)
+                    .header("User-Agent", http.userAgent)
+                    .apply {
+                        referers.headersFor(hostOf(imageUrl)).forEach { (name, value) -> header(name, value) }
+                        referers.refererFor(hostOf(imageUrl))?.let { header("Referer", it) }
+                    }
+                    .build()
+                // No cookies: the Android OkHttp artifact can't parse a `Domain=` cookie off-device (CDNs set them).
+                http.okHttp.newBuilder().cookieJar(CookieJar.NO_COOKIES).build().newCall(request).execute().use { response ->
+                    val type = response.header("Content-Type").orEmpty()
+                    if (!response.isSuccessful &&
+                        AntiBot.isGeoBlocked(response.header("Server"), response.peekBody(16_384).string())
+                    ) {
+                        return@runBlocking Report(id, Status.SKIP, notes + "image CDN geo-blocked (${hostOf(imageUrl)})")
+                    }
+                    if (!response.isSuccessful || !(type.startsWith("image/") || type.contains("octet-stream"))) {
+                        return@runBlocking Report(id, Status.FAIL, notes + "image HTTP ${response.code} $type from ${hostOf(imageUrl)}")
+                    }
+                    notes += "image ok ($type)"
                 }
-                notes += "image ok ($type)"
             }
             Report(id, if (warn) Status.WARN else Status.OK, notes)
         } catch (e: CloudflareException) {

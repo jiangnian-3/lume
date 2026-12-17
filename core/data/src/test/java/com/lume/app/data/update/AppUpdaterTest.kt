@@ -21,6 +21,45 @@ class AppUpdaterTest {
     }
 
     @Test
+    fun signedManifestSelectsOnlyThisPackageFlavorAndVersion() {
+        val bytes = """{"schemaVersion":1,"packageName":"com.lume.app","tag":"v1.29.1","versionName":"1.29.1","versionCode":99,"assets":{"manga":{"name":"lume-v1.29.1-manga.apk","url":"https://github.com/jiangnian-3/lume/releases/download/v1.29.1/lume-v1.29.1-manga.apk","size":1234,"sha256":"${"a".repeat(64)}"}}}""".toByteArray()
+        val release = parseSignedUpdateManifest(
+            bytes = bytes,
+            signatureEnvelope = "test-envelope",
+            flavor = "manga",
+            tagPrefix = null,
+            expectedPackage = "com.lume.app",
+            expectedTag = "v1.29.1",
+            verify = { payload, signature -> payload.contentEquals(bytes) && signature == "test-envelope" },,
+        )
+        assertEquals("1.29.1", release?.version)
+        assertEquals(99L, release?.versionCode)
+        assertEquals(1234L, release?.apkSize)
+        assertNull(parseSignedUpdateManifest(bytes, "test-envelope", "full", null, "com.lume.app", "v1.29.1") { _, _ -> true })
+        assertNull(parseSignedUpdateManifest(bytes, "test-envelope", "manga", null, "com.other.app", "v1.29.1") { _, _ -> true })
+    }
+
+    @Test
+    fun signedManifestSelectsTheRequestedFlavorFromTheGeneratedMultiFlavorAssetSet() {
+        val bytes = """{"schemaVersion":1,"packageName":"com.lume.app","tag":"v1.29.1","versionName":"1.29.1","versionCode":99,"assets":{"full":{"name":"lume-v1.29.1-full.apk","url":"https://github.com/jiangnian-3/lume/releases/download/v1.29.1/lume-v1.29.1-full.apk","size":300,"sha256":"${"c".repeat(64)}"},"manga":{"name":"lume-v1.29.1-manga.apk","url":"https://github.com/jiangnian-3/lume/releases/download/v1.29.1/lume-v1.29.1-manga.apk","size":200,"sha256":"${"a".repeat(64)}"},"ranobe":{"name":"lume-v1.29.1-ranobe.apk","url":"https://github.com/jiangnian-3/lume/releases/download/v1.29.1/lume-v1.29.1-ranobe.apk","size":100,"sha256":"${"b".repeat(64)}"}}}""".toByteArray()
+        val selected = parseSignedUpdateManifest(bytes, "sig", "manga", null, "com.lume.app", "v1.29.1") { _, _ -> true }
+        assertEquals("https://github.com/jiangnian-3/lume/releases/download/v1.29.1/lume-v1.29.1-manga.apk", selected?.apkUrl)
+        assertEquals(200L, selected?.apkSize)
+        assertNull(parseSignedUpdateManifest(bytes, "sig", "debug", null, "com.lume.app", "v1.29.1") { _, _ -> true })
+    }
+
+    @Test
+    fun signedManifestSupportsSeparateTranslateTagAndRejectsRollbackMetadata() {
+        val bytes = """{"schemaVersion":1,"packageName":"com.lume.translate","tag":"translate-v2.0.1","versionName":"2.0.1","versionCode":4,"assets":{"translate":{"name":"lume-translate-v2.0.1.apk","url":"https://github.com/jiangnian-3/lume/releases/download/translate-v2.0.1/lume-translate-v2.0.1.apk","size":40,"sha256":"${"b".repeat(64)}"}}}""".toByteArray()
+        val valid = parseSignedUpdateManifest(bytes, "sig", "translate", "translate-v", "com.lume.translate", "translate-v2.0.1") { _, _ -> true }
+        assertEquals("2.0.1", valid?.version)
+        assertEquals(4L, valid?.versionCode)
+        val rollback = bytes.decodeToString().replace("\"versionCode\":4", "\"versionCode\":0").toByteArray()
+        assertNull(parseSignedUpdateManifest(rollback, "sig", "translate", "translate-v", "com.lume.translate", "translate-v2.0.1") { _, _ -> true })
+        assertNull(parseSignedUpdateManifest(bytes, "sig", "translate", "translate-v", "com.lume.translate", "translate-v2.0.2") { _, _ -> true })
+    }
+
+    @Test
     fun readsTagNotesAndApkAsset() {
         val release = parseRelease(
             json(
@@ -51,7 +90,7 @@ class AppUpdaterTest {
         val release = parseRelease(
             json(
                 """{"tag_name":"v0.7.10","assets":[{"name":"lume-v0.7.10.apk",
-                "browser_download_url":"https://github.com/TheMiracleOfKein/lume/releases/download/v0.7.10/lume-v0.7.10.apk",
+                "browser_download_url":"https://github.com/jiangnian-3/lume/releases/download/v0.7.10/lume-v0.7.10.apk",
                 "size":5,"digest":"sha256:$sha"}]}""",
             ),
         )!!
@@ -61,8 +100,8 @@ class AppUpdaterTest {
 
     @Test
     fun downloadsOnlyFromTheRepositoryReleases() {
-        assertTrue(isTrustedApkUrl("https://github.com/TheMiracleOfKein/lume/releases/download/v0.7.10/lume-v0.7.10.apk"))
-        assertFalse(isTrustedApkUrl("http://github.com/TheMiracleOfKein/lume/releases/download/v0.7.10/a.apk"))
+        assertTrue(isTrustedApkUrl("https://github.com/jiangnian-3/lume/releases/download/v0.7.10/lume-v0.7.10.apk"))
+        assertFalse(isTrustedApkUrl("http://github.com/jiangnian-3/lume/releases/download/v0.7.10/a.apk"))
         assertFalse(isTrustedApkUrl("https://github.com/someone/lume/releases/download/v0.7.10/a.apk"))
         assertFalse(isTrustedApkUrl("https://github.com.evil.example/TheMiracleOfKein/lume/releases/download/a.apk"))
         assertFalse(isTrustedApkUrl("not a url"))
@@ -120,7 +159,7 @@ class AppUpdaterTest {
 
     @Test
     fun readsAnAddonReleaseOfItsOwn() {
-        val base = "https://github.com/TheMiracleOfKein/lume/releases/download/translate-v2.0.0"
+        val base = "https://github.com/jiangnian-3/lume/releases/download/translate-v2.0.0"
         val release = json(
             """{"tag_name":"translate-v2.0.0","assets":[
             {"name":"lume-translate-v2.0.0.apk.sha256","browser_download_url":"$base/lume-translate-v2.0.0.apk.sha256","size":1},
@@ -145,7 +184,7 @@ class AppUpdaterTest {
 
     @Test
     fun readsTheFlavoredAssetFromARelease() {
-        val base = "https://github.com/TheMiracleOfKein/lume/releases/download/v1.0.1"
+        val base = "https://github.com/jiangnian-3/lume/releases/download/v1.0.1"
         val release = """{"tag_name":"v1.0.1","assets":[
             {"name":"lume-v1.0.1-full.apk","browser_download_url":"$base/lume-v1.0.1-full.apk","size":30},
             {"name":"lume-v1.0.1-manga.apk","browser_download_url":"$base/lume-v1.0.1-manga.apk","size":20}]}"""

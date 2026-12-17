@@ -25,6 +25,8 @@ import com.lume.app.data.tracker.TrackerSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -69,7 +71,7 @@ class AppContainer(
     val sourceHosts = com.lume.app.data.source.SourceHosts(app, http, prefs)
     val sources = SourceRegistry(app, http, prefs, dao, libAuth, imageReferers, serverCredentials, scope = appScope, errorLog = errorLog, modules = installedModules, hosts = sourceHosts)
     val safStorage = com.lume.app.data.downloads.SafStorage(app)
-    val downloads = DownloadStore(app, dao, http, prefs, safStorage)
+    val downloads = DownloadStore(app, dao, http, prefs, safStorage, imageReferers)
     val offlineCache = OfflineTitleCache(dao)
     val localImporter = com.lume.app.data.local.LocalImporter(app, installedModules.flatMapTo(mutableSetOf()) { it.localBookExtensions })
     val folderScanner = com.lume.app.data.local.FolderScanner(app, dao, localImporter)
@@ -115,6 +117,25 @@ class AppContainer(
         http.hostFallback.onHostFailure = {
             appScope.launch(Dispatchers.IO) {
                 if (sourceHosts.refresh(HOSTS_RETRY_AFTER)) sources.applyHosts()
+            }
+        }
+        appScope.launch(Dispatchers.IO) {
+            var expiryJob: Job? = null
+            sourceHosts.file.collect { file ->
+                expiryJob?.cancel()
+                expiryJob = if (file.configVersion > 0) launch {
+                    val expiresAtMillis = if (file.expiresAt > Long.MAX_VALUE / 1000L) Long.MAX_VALUE else file.expiresAt * 1000L
+                    delay((expiresAtMillis - System.currentTimeMillis()).coerceAtLeast(0L))
+                    if (sourceHosts.file.value.configVersion == file.configVersion &&
+                        sourceHosts.file.value.expiresAt == file.expiresAt &&
+                        System.currentTimeMillis() >= expiresAtMillis
+                    ) {
+                        // currentFile() is already expired at this point, so this rebuild restores
+                        // the bundled addresses before the signed cache is cleared.
+                        sources.applyHosts()
+                        sourceHosts.expireIfCurrent(file.configVersion, file.expiresAt)
+                    }
+                } else null
             }
         }
         appScope.launch(Dispatchers.IO) {

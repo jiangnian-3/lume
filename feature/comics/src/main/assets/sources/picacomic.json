@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "picacomic",
+  "name": "哔咔漫画",
+  "version": "1.0.0",
+  "engine": "picacomic",
+  "baseUrl": "https://picacomic.com",
+  "mediaKind": "comics",
+  "language": "zh",
+  "nsfw": true,
+  "engineConfig": {}
+}

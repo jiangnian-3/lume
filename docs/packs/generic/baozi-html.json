@@ -1,36 +1,55 @@
 {
   "schemaVersion": 1,
   "id": "baozi-generic-demo",
-  "name": "包子漫画（通用 HTML 配置）",
-  "version": "1.0.0",
+  "name": "包子漫画（通用HTML配置）",
+  "version": "1.1.0",
   "engine": "generic",
-  "baseUrl": "https://www.webmota.com",
+  "baseUrl": "https://www.twbzmg.com",
   "mediaKind": "comics",
   "language": "zh",
   "nsfw": false,
   "engineConfig": {
     "generic": {
       "mode": "html",
+      "headers": {
+        "hosts": ["www.twbzmg.com"],
+        "values": {
+          "Referer": "https://www.twbzmg.com/",
+          "X-Requested-With": "LumeGenericPack"
+        }
+      },
+      "imageHeaders": {
+        "hosts": ["static-tw.baozimh.com"],
+        "values": {
+          "Referer": "https://www.twbzmg.com/"
+        }
+      },
+      "imageDomainReplacements": [
+        {
+          "pattern": "^https://[^/]+[.]bzcdn[.]net(/scomic/.*)$",
+          "replacement": "https://static-tw.baozimh.com$1"
+        }
+      ],
       "endpoints": {
-        "popular": "/",
-        "latest": "/",
+        "popular": "/classify?page={page}",
+        "latest": "/list/new?page={page}",
         "search": "/search?q={query}",
         "details": "{id}",
         "chapters": "{id}",
-        "pages": "{id}"
+        "pages": "{url}"
       },
       "mapping": {
-        "listItems": "a[href^='/comic/']:not([href*='/chapter/'])",
-        "id": "@href",
-        "title": "@title",
-        "cover": "img@data-src|src",
-        "latestChapter": ".comics-card__chapter@text",
+        "listItems": "div.comics-card",
+        "id": "a.comics-card__poster@href",
+        "title": "a.comics-card__poster@title",
+        "cover": "a.comics-card__poster amp-img@src",
+        "latestChapter": "a.comics-card__info@text",
         "detailTitle": ".comics-detail__title@text",
         "detailCover": "meta[property='og:image']@content",
         "description": ".comics-detail__desc@text",
         "author": ".comics-detail__author@text",
-        "genres": ".comics-detail .tag-list .tag@text",
-        "chapterItems": "a.comics-chapters__item[href]",
+        "genres": ".tag-list .tag@text",
+        "chapterItems": ".comics-chapters__item[href]",
         "chapterId": "@href",
         "chapterTitle": "@text",
         "chapterUrl": "@href",

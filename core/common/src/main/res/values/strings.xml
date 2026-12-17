@@ -344,6 +344,7 @@
     <string name="server_username">User name</string>
     <string name="server_password">Password</string>
     <string name="server_apikey">API key</string>
+    <string name="pica_credentials_required">Enter a username or email and password.</string>
     <string name="server_signin_optional">Leave empty if the server needs no sign-in. Credentials are stored encrypted on this device.</string>
     <string name="server_signin_keep">Leave empty to keep the saved sign-in. If you change the host, port or http/https, enter it again.</string>
     <string name="server_error_reenter">The address now points to another server. Enter the password or API key again; the saved one is not sent to a different address.</string>
@@ -719,6 +720,13 @@
     <string name="source_settings_saved">Settings saved</string>
     <string name="source_action_browse">Browse</string>
     <string name="source_action_settings">Settings</string>
+    <string name="source_action_credentials">Account credentials</string>
+    <string name="pica_credentials_title">%1$s account</string>
+    <string name="pica_username_email">Username or email</string>
+    <string name="pica_password_keep">Leave blank to keep the saved password.</string>
+    <string name="pica_credentials_hint">Credentials are encrypted with Android Keystore and kept outside source settings. Leave the password blank to keep the saved password for the same user. Pica signs in the next time you browse.</string>
+    <string name="pica_credentials_saved">Pica account credentials saved securely.</string>
+    <string name="pica_credentials_cleared">Pica account credentials removed.</string>
     <string name="source_action_import_bookmarks">Import bookmarks</string>
     <string name="source_bookmarks_done">%1$s bookmarks. Added: %2$d · already in the library: %3$d · folders as categories: %4$d · titles with progress: %5$d</string>
     <plurals name="source_bookmarks_progress_missed">

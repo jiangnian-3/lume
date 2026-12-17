@@ -260,7 +260,7 @@ assert_guided_panel_centered() {
   local mode="$1"
   local tag="$2"
   python3 ci/validate_guided_geometry.py "$mode" "$tag" "evidence/frames/$tag.logcat.txt" \
-    || fail "guided $mode panel is not centered and viewport-filling in $tag"
+    || fail "guided $mode panel failed the centered, contained-frame, or zoom-cap check in $tag"
   python3 - "$mode" "$tag" "evidence/frames/$tag.logcat.txt" <<'PY' || fail "guided $mode aperture was not centered in $tag"
 import re
 import sys

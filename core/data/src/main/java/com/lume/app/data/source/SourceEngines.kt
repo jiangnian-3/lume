@@ -24,6 +24,10 @@ object SourceEngines {
     const val MANGABUFF = "mangabuff"
     const val INKSTORY = "inkstory"
     const val COMX = "comx"
+    const val JMCOMIC = "jmcomic"
+    const val PICACOMIC = "picacomic"
+    const val COPYMANGA = "copymanga"
+    const val WNACG = "wnacg"
     const val WEEBCENTRAL = "weebcentral"
     const val DEMONIC = "demonic"
     const val LOCAL = "local"
@@ -53,6 +57,8 @@ object SourceEngines {
         MANGABUFF,
         INKSTORY,
         COMX,
+        JMCOMIC,
+        PICACOMIC,
         LOCAL,
         LOCAL_NOVEL,
         RANOBELIB,
@@ -62,7 +68,7 @@ object SourceEngines {
     val packImportable: Set<String> = setOf(MADARA, LIBSOCIAL, HIVETOONS, GENERIC)
 
     /** Compiled one-site adapters; bundled only if present in assets. */
-    val siteOnly: Set<String> = setOf(WEEBCENTRAL, DEMONIC, ROYALROAD, SCRIBBLEHUB, NOVELFULL)
+    val siteOnly: Set<String> = setOf(WEEBCENTRAL, DEMONIC, ROYALROAD, SCRIBBLEHUB, NOVELFULL, COPYMANGA, WNACG)
 
     /** The built-in local-files source; the registry adds it when a module provides [LOCAL]. */
     val localManifest = SourceManifest(
@@ -111,6 +117,10 @@ object SourceEngines {
         MANGABUFF -> "MangaBuff"
         INKSTORY -> "InkStory"
         COMX -> "Com-X"
+        JMCOMIC -> "JMComic"
+        PICACOMIC -> "PicaComic"
+        COPYMANGA -> "拷贝漫画"
+        WNACG -> "绅士漫画"
         WEEBCENTRAL -> "Weeb Central"
         DEMONIC -> "Demonic Scans"
         LOCAL -> "Local"

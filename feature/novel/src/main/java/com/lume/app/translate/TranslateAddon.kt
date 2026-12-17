@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.IBinder
 import com.lume.app.AppContainer
 import com.lume.app.data.update.AppUpdater
@@ -71,6 +72,8 @@ object TranslateAddon {
             scope = app.appScope,
             flavor = TranslateContract.RELEASE_FLAVOR,
             currentVersion = { installedVersion(appContext) },
+            currentVersionCode = { installedVersionCode(appContext) },
+            packageName = TranslateContract.ADDON_PACKAGE,
             prefsName = "translate_addon_updates",
             downloadDir = "translate-addon",
             tagPrefix = TranslateContract.RELEASE_TAG_PREFIX,
@@ -83,7 +86,13 @@ object TranslateAddon {
         null
     }
 
-    /** Looks at the add-on again (after an install, or when the reader opens). */
+    fun installedVersionCode(context: Context): Long = try {
+        val info = context.packageManager.getPackageInfo(TranslateContract.ADDON_PACKAGE, 0)
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+    } catch (_: PackageManager.NameNotFoundException) {
+        0L
+    }
+
     suspend fun refresh(context: Context): AddonState {
         this.context = context.applicationContext
         val version = installedVersion(context)

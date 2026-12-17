@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the selected guided-panel rectangle, not merely its viewport mask."""
+"""Check that guided camera frames are centered, fully contained, and zoom-capped."""
 from __future__ import annotations
 
 import math
@@ -17,6 +17,12 @@ WEBTOON = re.compile(
     rf"screen=CameraRect\(left=({NUMBER}), top=({NUMBER}), right=({NUMBER}), bottom=({NUMBER})\)"
     rf" viewport=({NUMBER})x({NUMBER})"
 )
+SCALE = re.compile(rf"\bscale=({NUMBER})\b")
+
+# GUIDED_PANEL_MAX_SCALE (2.5) times the 0.94 safety fill. A small numeric
+# tolerance covers float formatting only; it must not mask a real zoom regression.
+MAX_AUTOMATIC_ZOOM = 2.5 * 0.94 + 0.015
+FRAME_FRACTION_LIMIT = 0.96
 
 
 def last(lines: list[str], marker: str) -> str | None:
@@ -24,7 +30,7 @@ def last(lines: list[str], marker: str) -> str | None:
     return matches[-1] if matches else None
 
 
-def check(mode: str, log_path: Path, tag: str) -> tuple[float, float, float, tuple[float, float, float, float]] | None:
+def check(mode: str, log_path: Path, tag: str) -> tuple[float, float, float, float, tuple[float, float, float, float]] | None:
     lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
     marker = last(lines, f" D GuidedFrame: frame={tag}")
     if marker is None:
@@ -60,11 +66,20 @@ def check(mode: str, log_path: Path, tag: str) -> tuple[float, float, float, tup
     else:
         raise ValueError(f"unknown mode {mode!r}")
 
-    values = (left, top, right, bottom, width, height)
+    scale_match = SCALE.search(camera)
+    if scale_match is None:
+        raise ValueError(f"camera record has no target scale for zoom-cap validation: {camera}")
+    scale = float(scale_match.group(1))
+
+    values = (left, top, right, bottom, width, height, scale)
     if not all(math.isfinite(value) for value in values):
-        raise ValueError(f"non-finite panel geometry: {values}")
+        raise ValueError(f"non-finite panel geometry or scale: {values}")
     if width <= 0 or height <= 0 or right <= left or bottom <= top:
         raise ValueError(f"empty panel geometry: {values}")
+    if scale <= 0 or scale > MAX_AUTOMATIC_ZOOM:
+        raise ValueError(
+            f"automatic zoom {scale:.3f}x exceeds the safe cap {MAX_AUTOMATIC_ZOOM:.3f}x"
+        )
 
     center_x = abs((left + right) / 2 - width / 2)
     center_y = abs((top + bottom) / 2 - height / 2)
@@ -76,14 +91,22 @@ def check(mode: str, log_path: Path, tag: str) -> tuple[float, float, float, tup
             f"selected panel center error={center_x:.1f}px,{center_y:.1f}px "
             f"(limits {tolerance_x:.1f}px,{tolerance_y:.1f}px), rect={left:.1f},{top:.1f},{right:.1f},{bottom:.1f}"
         )
-    # Fit/cover can leave at most a small breathing margin. A target substantially
-    # smaller means excess black space; substantially larger means panel-edge crop.
-    if not 0.94 <= fill <= 1.06:
+
+    # The target rectangle represents the entire selected panel, so all four edges
+    # must remain within the viewport. Unlike the old test, a panel need not fill it.
+    edge_tolerance_x = max(2.0, width * 0.01)
+    edge_tolerance_y = max(2.0, height * 0.01)
+    if left < -edge_tolerance_x or right > width + edge_tolerance_x or top < -edge_tolerance_y or bottom > height + edge_tolerance_y:
         raise ValueError(
-            f"selected panel does not fill the viewport without significant crop: max_dimension_ratio={fill:.3f}, "
-            f"rect={left:.1f},{top:.1f},{right:.1f},{bottom:.1f}"
+            f"selected panel is clipped by viewport: rect={left:.1f},{top:.1f},{right:.1f},{bottom:.1f} "
+            f"viewport={width:.1f}x{height:.1f}"
         )
-    return center_x, center_y, fill, (left, top, right, bottom)
+    if fill > FRAME_FRACTION_LIMIT:
+        raise ValueError(
+            f"selected panel exceeds safety-frame limit: max_dimension_ratio={fill:.3f} "
+            f"(limit {FRAME_FRACTION_LIMIT:.2f})"
+        )
+    return center_x, center_y, fill, scale, (left, top, right, bottom)
 
 
 def main() -> int:
@@ -99,10 +122,10 @@ def main() -> int:
     if result is None:
         print(f"GUIDED_PANEL_GEOMETRY_SKIP mode={mode} tag={tag}: whole-page turn frame")
         return 0
-    cx, cy, fill, rect = result
+    cx, cy, fill, scale, rect = result
     print(
         f"GUIDED_PANEL_GEOMETRY_OK mode={mode} tag={tag} center_error={cx:.1f}px,{cy:.1f}px "
-        f"fill={fill:.3f} rect={rect[0]:.1f},{rect[1]:.1f},{rect[2]:.1f},{rect[3]:.1f}"
+        f"fill={fill:.3f} zoom={scale:.3f}x rect={rect[0]:.1f},{rect[1]:.1f},{rect[2]:.1f},{rect[3]:.1f}"
     )
     return 0
 

@@ -190,6 +190,72 @@ class SourcesViewModel(private val app: AppContainer) : ViewModel() {
 
     fun settingsOf(id: String): Map<String, String> = app.sources.settingsOf(id)
 
+    fun isPicaComic(id: String): Boolean =
+        app.sources.sourceById(id)?.manifest?.engine == SourceEngines.PICACOMIC
+
+    fun startPicaCredentials(id: String) {
+        if (!isPicaComic(id)) return
+        picaCredentialDraft = PicaCredentialDraft(
+            sourceId = id,
+            sourceName = app.sources.sourceById(id)?.manifest?.name.orEmpty(),
+            username = app.sources.picaUsername(id),
+            hasSavedCredentials = app.sources.hasPicaCredentials(id),
+        )
+    }
+
+    var picaCredentialDraft by mutableStateOf<PicaCredentialDraft?>(null)
+        private set
+
+    class PicaCredentialDraft(
+        val sourceId: String,
+        val sourceName: String,
+        username: String,
+        val hasSavedCredentials: Boolean,
+    ) {
+        var username by mutableStateOf(username)
+        var password by mutableStateOf("")
+        var error by mutableStateOf<String?>(null)
+        var saving by mutableStateOf(false)
+    }
+
+    fun dismissPicaCredentials() {
+        picaCredentialDraft = null
+    }
+
+    fun savePicaCredentials() {
+        val draft = picaCredentialDraft ?: return
+        if (draft.saving) return
+        viewModelScope.launch {
+            draft.saving = true
+            draft.error = null
+            runCatching {
+                app.sources.setPicaCredentials(draft.sourceId, draft.username, draft.password)
+            }.onSuccess {
+                picaCredentialDraft = null
+                _messages.send(app.app.getString(R.string.pica_credentials_saved))
+            }.onFailure {
+                draft.error = it.message ?: app.app.getString(R.string.pica_credentials_required)
+            }
+            draft.saving = false
+        }
+    }
+
+    fun clearPicaCredentials() {
+        val draft = picaCredentialDraft ?: return
+        if (draft.saving) return
+        viewModelScope.launch {
+            draft.saving = true
+            draft.error = null
+            runCatching { app.sources.clearPicaCredentials(draft.sourceId) }
+                .onSuccess {
+                    picaCredentialDraft = null
+                    _messages.send(app.app.getString(R.string.pica_credentials_cleared))
+                }
+                .onFailure { draft.error = it.message ?: it.toString() }
+            draft.saving = false
+        }
+    }
+
     fun saveSettings(id: String, values: Map<String, String>) {
         viewModelScope.launch {
             app.sources.saveSettings(id, values)

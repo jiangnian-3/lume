@@ -333,6 +333,7 @@
     <string name="server_username">用户名</string>
     <string name="server_password">密码</string>
     <string name="server_apikey">API 密钥</string>
+    <string name="pica_credentials_required">请输入用户名或邮箱和密码。</string>
     <string name="server_signin_optional">服务器不需要登录时请留空。凭据会加密保存在此设备上。</string>
     <string name="server_signin_keep">留空即可保留已保存的登录信息。如果修改主机、端口或 http/https 协议，请重新输入。</string>
     <string name="server_error_reenter">此地址现在指向另一台服务器。请重新输入密码或 API 密钥；已保存的凭据不会发送到其他地址。</string>
@@ -700,6 +701,13 @@
     <string name="source_settings_saved">设置已保存</string>
     <string name="source_action_browse">浏览</string>
     <string name="source_action_settings">设置</string>
+    <string name="source_action_credentials">账号登录信息</string>
+    <string name="pica_credentials_title">%1$s 账号</string>
+    <string name="pica_username_email">用户名或邮箱</string>
+    <string name="pica_password_keep">留空可保留已保存的密码。</string>
+    <string name="pica_credentials_hint">登录信息使用 Android Keystore 加密保存，与书源设置分开。若用户名相同，密码留空可保留已保存的密码。浏览时哔咔会自动登录。</string>
+    <string name="pica_credentials_saved">哔咔账号信息已加密保存。</string>
+    <string name="pica_credentials_cleared">已删除哔咔账号信息。</string>
     <string name="source_action_import_bookmarks">导入收藏</string>
     <string name="source_bookmarks_done">%1$s 个收藏。已添加：%2$d · 已在书架中：%3$d · 已将文件夹转为分类：%4$d · 已导入阅读进度：%5$d 部</string>
     <plurals name="source_bookmarks_progress_missed">

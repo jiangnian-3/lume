@@ -86,7 +86,7 @@ class SourceRegistry(
 
     /** The hosts file with only what is safe for these sources (see [HostOverrides.sanitize]). */
     private fun activeHosts(): HostsFile {
-        val file = hosts?.file?.value ?: return HostsFile()
+        val file = hosts?.currentFile() ?: return HostsFile()
         // A Lib sign-in goes to the API host, so a Lib source (or the Lib engines) is held to the
         // trusted domains. An entry is only used for a source already in baseManifests, so its key is known.
         return HostOverrides.sanitize(file) { key ->
@@ -118,6 +118,7 @@ class SourceRegistry(
     suspend fun load() {
         hosts?.loadCached()
         http.hostFallback.set(activeHosts().fallbacks)
+        runCatching { credentials?.load() }
         try {
             bundledIds.clear()
             baseManifests.clear()
@@ -131,7 +132,6 @@ class SourceRegistry(
             }
             bundledIds += SourceEngines.LOCAL
             bundledIds += SourceEngines.LOCAL_NOVEL
-            runCatching { credentials?.load() }
             for (pack in dao.allSourcePacks()) {
                 runCatching {
                     val manifest = json.decodeFromString(SourceManifest.serializer(), pack.json)
@@ -166,6 +166,15 @@ class SourceRegistry(
 
     fun sourceById(id: String): CatalogSource? =
         _sources.value.firstOrNull { it.manifest.id == id }
+
+    /** Fetches an image through its native source client when a platform does not expose a plain image URL. */
+    suspend fun fetchSourceImage(request: NativeSourceImageRequest): ByteArray {
+        val source = sourceById(request.sourceId)
+            ?: throw com.lume.app.domain.SourceFetchException("Source ${request.sourceId} is no longer available")
+        val provider = source as? SourceImageBytes
+            ?: throw com.lume.app.domain.SourceFetchException("${source.manifest.name}: source image provider is unavailable")
+        return provider.fetchImageBytes(request)
+    }
 
     /**
      * The engine behind a source, without the registry's wrappers. Use it only for
@@ -285,6 +294,43 @@ class SourceRegistry(
     suspend fun installPack(indexUrl: String, entry: PackEntry): SourceManifest =
         importUrl(resolvePackUrl(indexUrl, entry.url))
 
+    /** Whether a Pica account is configured in the encrypted credential store. */
+    fun hasPicaCredentials(id: String): Boolean =
+        credentials?.get(id)?.let { it.username.isNotBlank() && it.password.isNotBlank() } == true
+
+    /** The user name shown in Pica's credential editor; the password is never returned to UI. */
+    fun picaUsername(id: String): String = credentials?.get(id)?.username.orEmpty()
+
+    /** Save Pica credentials only in the encrypted credential store, never in source settings. */
+    suspend fun setPicaCredentials(id: String, username: String, password: String) {
+        val base = baseManifests[id]?.takeIf { it.engine == SourceEngines.PICACOMIC }
+            ?: error("Not a PicaComic source")
+        val store = credentials ?: error("Secure credential storage is unavailable")
+        val cleanUsername = username.trim()
+        require(cleanUsername.isNotBlank()) { context.getString(R.string.pica_credentials_required) }
+        val existing = store.get(id)
+        val cleanPassword = password.takeIf(String::isNotBlank)
+            ?: existing?.takeIf { it.username == cleanUsername }?.password.orEmpty()
+        require(cleanPassword.isNotBlank()) { context.getString(R.string.pica_credentials_required) }
+        store.put(id, ServerCredentials(username = cleanUsername, password = cleanPassword))
+        rebuildSource(base)
+    }
+
+    /** Forget Pica credentials and close the current in-memory library session. */
+    suspend fun clearPicaCredentials(id: String) {
+        val base = baseManifests[id]?.takeIf { it.engine == SourceEngines.PICACOMIC }
+            ?: error("Not a PicaComic source")
+        val store = credentials ?: error("Secure credential storage is unavailable")
+        store.remove(id)
+        rebuildSource(base)
+    }
+
+    private fun rebuildSource(base: SourceManifest) {
+        val next = _sources.value.toMutableList()
+        upsert(next, createEngine(base))
+        _sources.value = next
+    }
+
     /** Rebuilds [id]'s engine after its settings changed. */
     suspend fun saveSettings(id: String, values: Map<String, String>) {
         prefs.setSourceSettings(id, values)
@@ -313,8 +359,10 @@ class SourceRegistry(
 
     suspend fun remove(id: String) {
         if (id in bundledIds) return
-        val removedKind = sourceById(id)?.manifest?.kind
+        val oldSource = sourceById(id)
+        val removedKind = oldSource?.manifest?.kind
         dao.deleteSourcePack(id)
+        closeSourceIfPresent(oldSource)
         baseManifests.remove(id)?.takeIf { SourceEngines.isServer(it.engine) }?.let { server ->
             http.servers.unregister(server.baseUrl)
             http.forgetCookies(server.baseUrl)
@@ -327,7 +375,13 @@ class SourceRegistry(
         }
     }
 
+    private fun closeSourceIfPresent(source: CatalogSource?) {
+        source ?: return
+        runCatching { source.unwrapped() as? AutoCloseable }.getOrNull()?.let { runCatching { it.close() } }
+    }
+
     private fun upsert(list: MutableList<CatalogSource>, source: CatalogSource) {
+        list.filter { it.manifest.id == source.manifest.id }.forEach(::closeSourceIfPresent)
         list.removeAll { it.manifest.id == source.manifest.id }
         list += source
     }
@@ -347,7 +401,10 @@ class SourceRegistry(
             val host = runCatching { URI(manifest.configString("apiBase") ?: manifest.baseUrl).host }.getOrNull()
             if (host != null) http.setRateLimit(host, perSecond)
         }
-        val sign = if (SourceEngines.isServer(manifest.engine)) credentials?.get(manifest.id) else null
+        val sign = when {
+            SourceEngines.isServer(manifest.engine) || manifest.engine == SourceEngines.PICACOMIC -> credentials?.get(manifest.id)
+            else -> null
+        }
         if (SourceEngines.isServer(manifest.engine)) {
             // The host may now be reached over http and gets the sign-in headers.
             http.servers.register(manifest.baseUrl, ServerAuth.access(manifest.engine, sign))
@@ -368,7 +425,7 @@ class SourceRegistry(
 internal class ImageHostTrackingSource(
     private val delegate: CatalogSource,
     private val referers: ImageReferers,
-) : CatalogSource by delegate, ComicSource, NovelSource, WrappingSource {
+) : CatalogSource by delegate, ComicSource, NovelSource, SourceImageBytes, WrappingSource {
     override val inner: CatalogSource get() = delegate
 
     private fun learn(url: String?) = referers.learn(url, delegate.manifest)
@@ -390,6 +447,12 @@ internal class ImageHostTrackingSource(
     override suspend fun getPages(chapter: Chapter): List<ComicPage> =
         delegate.requireComic().getPages(chapter).also { pages -> pages.firstOrNull()?.let { learn(it.imageUrl) } }
 
+    override suspend fun fetchImageBytes(request: NativeSourceImageRequest): ByteArray {
+        if (request is NativeSourceImageRequest.RemoteImage) learn(request.imageUrl)
+        return (delegate as? SourceImageBytes)?.fetchImageBytes(request)
+            ?: throw com.lume.app.domain.SourceFetchException("${delegate.manifest.name}: source image provider is unavailable")
+    }
+
     override suspend fun getChapterText(chapter: Chapter): NovelChapter = delegate.requireNovel().getChapterText(chapter)
 }
 
@@ -401,7 +464,7 @@ internal class ImageHostTrackingSource(
 internal class DispatchingSource(
     private val delegate: CatalogSource,
     private val health: SourceHealth,
-) : CatalogSource by delegate, ComicSource, NovelSource, WrappingSource {
+) : CatalogSource by delegate, ComicSource, NovelSource, SourceImageBytes, WrappingSource {
     override val inner: CatalogSource get() = delegate
 
     /** On [Dispatchers.IO], with the outcome recorded for the Sources screen. */
@@ -425,6 +488,11 @@ internal class DispatchingSource(
         }
 
     override suspend fun getPages(chapter: Chapter): List<ComicPage> = io { delegate.requireComic().getPages(chapter) }
+
+    override suspend fun fetchImageBytes(request: NativeSourceImageRequest): ByteArray = io {
+        (delegate as? SourceImageBytes)?.fetchImageBytes(request)
+            ?: throw com.lume.app.domain.SourceFetchException("${delegate.manifest.name}: source image provider is unavailable")
+    }
 
     override suspend fun getChapterText(chapter: Chapter): NovelChapter = io { delegate.requireNovel().getChapterText(chapter) }
 }

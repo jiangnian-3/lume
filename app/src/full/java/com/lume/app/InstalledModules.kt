@@ -3,6 +3,7 @@ package com.lume.app
 import coil3.ComponentRegistry
 import com.lume.app.data.local.pdf.PdfPageFetcher
 import com.lume.app.data.local.pdf.PdfPageKeyer
+import com.lume.app.data.local.source.NativeSourceImageFetcher
 import com.lume.app.data.source.ComicsModule
 import com.lume.app.data.source.ContentModule
 import com.lume.app.data.source.NovelModule
@@ -22,5 +23,6 @@ object InstalledModules {
     fun addImageComponents(builder: ComponentRegistry.Builder) {
         builder.add(PdfPageKeyer())
         builder.add(PdfPageFetcher.Factory())
+        builder.add(NativeSourceImageFetcher.Factory())
     }
 }

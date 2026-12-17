@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "copymanga",
+  "name": "拷贝漫画",
+  "version": "1.0.0",
+  "engine": "copymanga",
+  "baseUrl": "https://www.mangacopy.com",
+  "mediaKind": "comics",
+  "language": "zh",
+  "nsfw": false,
+  "headers": {
+    "Referer": "https://www.mangacopy.com/"
+  },
+  "engineConfig": {
+    "apiBase": "https://api.copy202601.com",
+    "rateLimit": 0.25
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "code": 200,
+  "message": "success",
+  "results": {
+    "comic": {
+      "uuid": "comic-uuid-1",
+      "path_word": "haizeiwang",
+      "name": "海贼王",
+      "alias": "航海王,ONE PIECE",
+      "cover": "https://images.example.test/haizeiwang/cover.webp",
+      "brief": "<p>少年路飞出海。</p>",
+      "author": [{"name": "尾田栄一郎"}],
+      "theme": [{"name": "冒险"}, {"name": "热血"}],
+      "status": {"display": "连载中", "value": 0}
+    },
+    "groups": {
+      "default": {"path_word": "default", "name": "默认", "count": 2},
+      "group-a": {"path_word": "group-a", "name": "汉化组甲", "count": 1}
+    }
+  }
+}
