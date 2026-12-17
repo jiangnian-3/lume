@@ -5,6 +5,11 @@ on:
     branches:
       - zh-cn
   workflow_dispatch:
+    inputs:
+      live_sources:
+        description: "Optional comma-separated source ids for the real-site LiveSourcesTest"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -33,6 +38,16 @@ jobs:
           echo "Initial Gradle resolution/build attempt failed; retrying once with refreshed dependency metadata."
           sleep 20
           ./gradlew "${tasks[@]}" --refresh-dependencies --stacktrace
+      - name: Run opt-in real-site source checks
+        if: github.event_name == 'workflow_dispatch' && inputs.live_sources != ''
+        shell: bash
+        env:
+          LIVE_SOURCES: ${{ inputs.live_sources }}
+        run: |
+          set -euo pipefail
+          ./gradlew --no-configuration-cache :feature:comics:testDebugUnitTest \
+            --tests 'com.lume.app.data.source.LiveSourcesTest' \
+            -Plume.live -Plume.live.sources="$LIVE_SOURCES"
       - name: Build manga release APK
         run: ./gradlew --no-configuration-cache :app:assembleMangaRelease
       - uses: actions/upload-artifact@v7
