@@ -20,7 +20,10 @@ import io.github.jukomu.jmcomic.core.config.JmConfiguration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.time.Duration
 import java.util.LinkedHashMap
+import java.util.concurrent.CompletionException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -168,13 +171,28 @@ class JmComicEngine(
         client?.let { return it }
         return synchronized(this) {
             client ?: try {
+                // The SDK performs a domain-directory refresh before probing its API hosts.
+                // On mobile/VPN networks those directory endpoints can be slow or unavailable;
+                // keep the documented API hosts as a usable fallback, use the API's mobile
+                // headers, and bound each bootstrap request so the source does not fail during a
+                // short mobile wait while the SDK refreshes its domain directory.
                 val configuration = JmConfiguration.Builder()
-                    .retryTimes(2)
-                    .domainProbeIntervalMs(0)
-                    .domainProbeTimeoutMs(2_000)
+                    .apiDomains(STATIC_API_DOMAINS)
+                    .headers(API_HEADERS)
+                    .retryTimes(3)
+                    .timeout(Duration.ofSeconds(12))
+                    .imageTimeout(Duration.ofSeconds(90))
+                    .domainProbeTimeoutMs(5_000)
                     .build()
-                JmComic.newApiClientAsync(configuration).get(CLIENT_INIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                    .also { client = it }
+                val future = JmComic.newApiClientAsync(configuration)
+                try {
+                    future.get(CLIENT_INIT_TIMEOUT_SECONDS, TimeUnit.SECONDS).also { client = it }
+                } catch (error: Throwable) {
+                    // A timed-out future otherwise keeps the SDK's executor and probe work alive;
+                    // JmComic closes the client when its returned future is cancelled.
+                    future.cancel(true)
+                    throw error
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -256,19 +274,51 @@ class JmComicEngine(
     }
 
     private fun safeFailure(operation: String, error: Throwable): SourceFetchException {
-        if (error is InterruptedException) Thread.currentThread().interrupt()
-        return SourceFetchException("${manifest.name}: $operation failed (${error.javaClass.simpleName})")
+        val failure = unwrapJmClientFailure(error)
+        if (failure is InterruptedException) Thread.currentThread().interrupt()
+        val detail = safeJmErrorDetails(failure.message)?.let { ": $it" }.orEmpty()
+        return SourceFetchException("${manifest.name}: $operation failed (${failure.javaClass.simpleName})$detail")
     }
 
     private fun imageKey(titleId: String, chapterId: String) = "$titleId\u0000$chapterId"
 
     private companion object {
-        const val CLIENT_INIT_TIMEOUT_SECONDS = 40L
+        const val CLIENT_INIT_TIMEOUT_SECONDS = 90L
         const val MAX_CACHED_CHAPTERS = 48
         const val MAX_CACHED_COVERS = 256
         val ID = Regex("[A-Za-z0-9_-]{1,80}")
+        val STATIC_API_DOMAINS = listOf(
+            "www.cdnutc.club",
+            "www.cdnutc.cc",
+            "www.cdngwc.net",
+            "www.cdngwc.club",
+            "www.cdnutc.me",
+        )
+        val API_HEADERS = mapOf(
+            "Accept-Language" to "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+            "X-Requested-With" to "com.JMComic3.app",
+        )
     }
 }
+
+internal fun unwrapJmClientFailure(error: Throwable): Throwable = when (error) {
+    is ExecutionException -> error.cause?.let(::unwrapJmClientFailure) ?: error
+    is CompletionException -> error.cause?.let(::unwrapJmClientFailure) ?: error
+    else -> error
+}
+
+/** Keep useful upstream diagnostics while dropping query strings and credential-like values. */
+internal fun safeJmErrorDetails(message: String?): String? {
+    if (message.isNullOrBlank()) return null
+    val withoutUrlQueries = message.replace(URL_WITH_QUERY) { match -> "${match.groupValues[1]}?[redacted]" }
+    val withoutSecrets = withoutUrlQueries.replace(SECRET_ASSIGNMENT) { match -> "${match.groupValues[1]}=[redacted]" }
+    return withoutSecrets.replace(WHITESPACE, " ").trim().take(MAX_ERROR_DETAIL_LENGTH).takeIf(String::isNotBlank)
+}
+
+private val URL_WITH_QUERY = Regex("""(?i)(https?://[^\s?#]+)[?#][^\s]*""")
+private val SECRET_ASSIGNMENT = Regex("""(?i)\b(token|password|authorization|cookie|api[_-]?key)\s*[:=]\s*[^,\s;]+""")
+private val WHITESPACE = Regex("\\s+")
+private const val MAX_ERROR_DETAIL_LENGTH = 180
 
 internal object JmComicMapping {
     fun chapters(engine: String, albumId: String, metas: List<JmPhotoMeta>): List<Chapter> =

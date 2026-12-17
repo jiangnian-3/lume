@@ -35,6 +35,36 @@ class WnacgParsingTest {
     }
 
     @Test
+    fun currentMobileCatalogueMarkupParsesResultsAndNextPage() {
+        val result = WnacgParsing.listing(
+            fixture("list-mobile.html"),
+            "https://www.wnacg.com/albums-favorite_ranking-page-1-type-week.html",
+            1,
+        )
+
+        assertEquals(listOf("24680", "13579"), result.items.map { it.id })
+        assertEquals(listOf("移动端测试画廊", "第二本"), result.items.map { it.title })
+        assertEquals("https://img.example.test/covers/24680.webp", result.items[0].coverUrl)
+        assertEquals("https://img.example.test/covers/13579.jpg", result.items[1].coverUrl)
+        assertTrue(result.hasNext)
+    }
+
+    @Test
+    fun currentLatestAndSearchMobileMarkupParsesResultsAndNextPage() {
+        val result = WnacgParsing.listing(
+            fixture("list-mobile-catalog.html"),
+            "https://www.wnacg.com/albums-index-page-1.html",
+            1,
+        )
+
+        assertEquals(listOf("24680", "13579"), result.items.map { it.id })
+        assertEquals(listOf("最新合集", "最新单篇"), result.items.map { it.title })
+        assertEquals("https://img.example.test/covers/24680.webp", result.items[0].coverUrl)
+        assertEquals("https://img.example.test/covers/13579.jpg", result.items[1].coverUrl)
+        assertTrue(result.hasNext)
+    }
+
+    @Test
     fun galleryDetailMapsOneTitleAndItsTextMetadata() {
         val detail = WnacgParsing.details(fixture("details.html"), "12345", "https://wnacg.com")
 

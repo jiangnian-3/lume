@@ -122,7 +122,12 @@ internal object WnacgParsing {
     fun listing(html: String, pageUrl: String, page: Int): PagedResult<TitleSummary> {
         val doc = Jsoup.parse(html, pageUrl)
         val seen = linkedSetOf<String>()
-        val cards = doc.select(".gallary_item, div.grid div.gallary_wrap > ul.cc > li, div.gallary_wrap > ul.cc > li")
+        // WNACG uses `.itemBox` cards on the ranking page, but latest/search use
+        // `#classify_container > li` with an `.ImgA` cover link and a sibling `.txtA` title.
+        val cards = doc.select(
+            ".gallary_item, .itemBox, #classify_container > li, li.cate-1, " +
+                "div.grid div.gallary_wrap > ul.cc > li, div.gallary_wrap > ul.cc > li",
+        )
         val items = cards.mapNotNull { card ->
             val link = card.selectFirst("a[href*='photos-index-aid-']") ?: return@mapNotNull null
             val href = link.attr("abs:href").ifBlank { link.attr("href") }
@@ -131,10 +136,10 @@ internal object WnacgParsing {
             val id = galleryId(safeHref) ?: return@mapNotNull null
             if (!seen.add(id)) return@mapNotNull null
             val title = link.attr("title").trim().ifBlank {
-                card.selectFirst(".title, h2, h3")?.text()?.trim().orEmpty().ifBlank { link.text().trim() }
+                card.selectFirst(".txtA, .title, h2, h3")?.text()?.trim().orEmpty().ifBlank { link.text().trim() }
             }
             if (title.isBlank()) return@mapNotNull null
-            val image = card.selectFirst(".pic_box img, img")?.let(::imageValue)
+            val image = card.selectFirst(".pic_box img, .ImgA img, img")?.let(::imageValue)
             TitleSummary(
                 id = id,
                 title = title,
