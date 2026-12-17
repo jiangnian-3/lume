@@ -54,12 +54,20 @@ JSON pack ──► SourceRegistry ──► family or generic engine ──► 
 | `royalroad` | `royalroad` | English novels; `feature/novel` assets |
 | `scribblehub` | `scribblehub` | English novels; `feature/novel` assets |
 | `novelfull` / `novgo` | `novelfull` | Translated novels in English; `feature/novel` assets |
+| `jmcomic` | `jmcomic` | JMComic native API/image restoration; app-update-only |
+| `picacomic` | `picacomic` | PicaComic native API/image fetch; credentials are entered in the app and encrypted |
+| `copymanga` | `copymanga` | CopyManga native API adapter; app-update-only |
+| `wnacg` | `wnacg` | WNACG native HTML gallery adapter; app-update-only |
 | `mangaread` | `madara` | Family pack example |
 | `hivetoons` / `vortexscans` | `hivetoons` | Family packs |
 | `remanga` | `remanga` | Russian API |
 | `mangabuff` | `mangabuff` | Russian HTML |
 | `inkstory` | `inkstory` | Russian, reads the site's pages |
 | `comx` | `comx` | Russian manga, manhwa, manhua and comics |
+| `jmcomic` | `jmcomic` | JMComic API with native JUKOMU image restoration; credentials/decoder state never enter source URLs |
+| `picacomic` | `picacomic` | PicaComic API with encrypted in-app account credentials and native image fetch |
+| `copymanga` | `copymanga` | CopyManga API adapter with grouped chapter pagination, ordering permutation and serialized backoff |
+| `wnacg` | `wnacg` | WNACG HTML/gallery adapter; one gallery maps to one synthetic chapter and no JavaScript executes |
 | `local` | `local` | Injected in code |
 
 Optional Madara mirrors (Cloudflare-prone) live under [`packs/madara`](packs/madara/likemanga.json) — import via Sources UI if needed.
