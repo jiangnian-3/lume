@@ -16,7 +16,6 @@ import java.nio.file.Files
 import java.security.KeyPairGenerator
 import java.security.PublicKey
 import java.security.Signature
-import java.security.PublicKey
 import java.util.Base64
 
 class SignedHostsTest {

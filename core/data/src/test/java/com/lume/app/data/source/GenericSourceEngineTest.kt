@@ -16,6 +16,18 @@ import java.net.InetSocketAddress
 
 class GenericSourceEngineTest {
     @Test
+    fun dynamicEndpointValuesCannotChangeOrigin() = runBlocking {
+        val manifest = SourceManifest(
+            id = "generic-origin-test", name = "Origin test", engine = "generic", baseUrl = "https://source.example",
+            engineConfig = Json.parseToJsonElement(apiPack()).jsonObject["engineConfig"]!!.jsonObject,
+        )
+        val engine = GenericSourceEngine(manifest, AppHttp(CookieJar.NO_COOKIES))
+        val error = runCatching { engine.getTitle("https://evil.example/title") }.exceptionOrNull()
+        assertTrue(error is com.lume.app.domain.SourceFetchException)
+        assertTrue(error?.message.orEmpty().contains("allowed HTTPS origin"))
+    }
+
+    @Test
     fun schemaAcceptsApiJsonPathPackAndValidatesMappings() {
         val spec = GenericPackSpec.validate(apiPack())
         assertEquals("api", spec.mode)

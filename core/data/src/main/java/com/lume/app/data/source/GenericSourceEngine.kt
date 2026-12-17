@@ -161,6 +161,9 @@ class GenericSourceEngine private constructor(
             ?: throw SourceFetchException("${manifest.name}: generic.endpoints.$operation is missing")
         val url = substitute(endpoint.url, values, encodeQuery = true)
         val uri = safeHttpUri(resolveUrl(base, url))
+        if (!allowedEndpointOrigins(endpoint.url).any { sameOrigin(uri, it) }) {
+            throw SourceFetchException("${manifest.name}: generic endpoint URL left its allowed HTTPS origin")
+        }
         val headers = spec.requestHeadersFor(uri, base, manifest.headers)
 
         // Generic pack headers are passed only to their explicit HTTPS host allowlist. Do not let
@@ -181,6 +184,27 @@ class GenericSourceEngine private constructor(
             }
             else -> throw SourceFetchException("${manifest.name}: unsupported request method for $operation")
         }
+    }
+
+    private fun allowedEndpointOrigins(template: String): Set<URI> = buildSet {
+        add(URI(base))
+        // A pack may declare a fixed API origin different from its page base. Dynamic values
+        // never add an origin: `{id}`, `{chapterId}`, and `{url}` cannot redirect credentials or
+        // cookies to a host supplied by a source response.
+        val normalized = Regex("\\{[A-Za-z]+}").replace(template, "placeholder")
+        runCatching { URI(normalized) }.getOrNull()?.takeIf { it.host != null }?.let(::add)
+    }
+
+    private fun sameOrigin(left: URI, right: URI): Boolean =
+        left.scheme.equals(right.scheme, ignoreCase = true) &&
+            left.host.equals(right.host, ignoreCase = true) &&
+            effectivePort(left) == effectivePort(right)
+
+    private fun effectivePort(uri: URI): Int = when {
+        uri.port >= 0 -> uri.port
+        uri.scheme.equals("https", ignoreCase = true) -> 443
+        uri.scheme.equals("http", ignoreCase = true) -> 80
+        else -> -1
     }
 
     private fun absolute(value: String): String = safeHttpUri(resolveUrl(base, value)).toString()
@@ -245,6 +269,20 @@ class GenericSourceEngine private constructor(
         Regex("\\{([A-Za-z]+)}").replace(template) { match ->
             val key = match.groupValues[1]
             val value = values[key] ?: throw SourceFetchException("${manifest.name}: unknown URL placeholder {$key}")
+            if (value.any { Character.isISOControl(it) } || value.split('/', '\\').any { it == ".." }) {
+                throw SourceFetchException("${manifest.name}: unsafe value for URL placeholder {$key}")
+            }
+            if (key == "page" && !value.matches(Regex("[1-9][0-9]{0,8}"))) {
+                throw SourceFetchException("${manifest.name}: page placeholder must be a positive integer")
+            }
+            if (key != "query" && value.startsWith("javascript:", ignoreCase = true)) {
+                throw SourceFetchException("${manifest.name}: script URL is not allowed")
+            }
+            if (key == "id" || key == "chapterId") {
+                if (value.contains('?') || value.contains('#')) {
+                    throw SourceFetchException("${manifest.name}: query/fragment is not allowed in {$key}")
+                }
+            }
             if (encodeQuery && key == "query") java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20") else value
         }
 
