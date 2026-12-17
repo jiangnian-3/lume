@@ -8,7 +8,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.nio.charset.StandardCharsets
 
-/** Exercises the pinned RSA verifier on Android's runtime, not only on the host JVM. */
+/** Exercises the pinned Ed25519 verifier on Android's runtime, not only on the host JVM. */
 @RunWith(AndroidJUnit4::class)
 class SignedMetadataVerifierAndroidTest {
     @Test
@@ -21,6 +21,6 @@ class SignedMetadataVerifierAndroidTest {
         val tampered = payload.clone()
         tampered[0] = (tampered[0].toInt() xor 1).toByte()
         assertFalse("changing even one signed payload byte must invalidate the signature", SignedMetadataVerifier.verify(tampered, signature))
-        println("UPDATE_SECURITY_ANDROID_OK algorithm=SHA256withRSA payload_bytes=${payload.size} tamper=rejected")
+        println("UPDATE_SECURITY_ANDROID_OK algorithm=Ed25519 payload_bytes=${payload.size} tamper=rejected")
     }
 }

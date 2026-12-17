@@ -22,6 +22,15 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
 
+# JmComic's desktop fallback is unreachable when jmcomic-android-support's AndroidImageProcessor
+# service is registered; AWT/ImageIO do not exist on Android and only that fallback references them.
+-dontwarn java.awt.Graphics2D
+-dontwarn java.awt.Image
+-dontwarn java.awt.image.BufferedImage
+-dontwarn java.awt.image.ImageObserver
+-dontwarn java.awt.image.RenderedImage
+-dontwarn javax.imageio.ImageIO
+
 # WebView JavaScript bridges (Cloudflare challenge / source login), if any are added.
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
