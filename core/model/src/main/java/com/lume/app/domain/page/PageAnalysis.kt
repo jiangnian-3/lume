@@ -61,8 +61,10 @@ enum class PanelOrder { LeftToRight, RightToLeft, Vertical }
 data class AnalysisTuning(
     /** A pixel differs from the background when their grey values are further apart than this. */
     val tolerance: Int = 40,
-    /** A row or column still counts as blank with this fraction of differing pixels (scan noise). */
+    /** A row or column still counts as blank with this fraction of differing pixels (border noise). */
     val noise: Float = 0.01f,
+    /** Horizontal gutters can contain a small sound effect or speech-bubble tail. */
+    val rowGutterNoise: Float = 0.12f,
     /** Gutters thinner than this fraction of the page side are ignored. */
     val minGutter: Float = 0.006f,
     /** Panels smaller than this fraction of the page area are dropped (text, specks). */
@@ -227,8 +229,8 @@ internal class InkMap(grid: LumaGrid, background: Int, private val tuning: Analy
         abs(grid[i % grid.width, i / grid.width] - background) > tuning.tolerance
     }
 
-    private fun rowBlank(y: Int, x0: Int, x1: Int): Boolean {
-        val allowed = ((x1 - x0) * tuning.noise).toInt()
+    private fun rowBlank(y: Int, x0: Int, x1: Int, noise: Float = tuning.noise): Boolean {
+        val allowed = ((x1 - x0) * noise).toInt()
         var count = 0
         for (x in x0 until x1) if (ink[y * w + x] && ++count > allowed) return false
         return true
@@ -310,7 +312,7 @@ internal class InkMap(grid: LumaGrid, background: Int, private val tuning: Analy
 
     /** The box split at blank rows at least [minGutter] tall; one entry when there is none. */
     fun splitRows(box: Box, minGutter: Int): List<Box> {
-        val bands = runs(box.y0, box.y1, minGutter) { y -> rowBlank(y, box.x0, box.x1) }
+        val bands = runs(box.y0, box.y1, minGutter) { y -> rowBlank(y, box.x0, box.x1, tuning.rowGutterNoise) }
         return bands.map { (a, b) -> Box(box.x0, a, box.x1, b) }
     }
 

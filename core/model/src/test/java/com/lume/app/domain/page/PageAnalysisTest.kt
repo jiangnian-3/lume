@@ -225,6 +225,25 @@ class PageAnalysisTest {
     }
 
     @Test
+    fun `small sound effect in a gutter does not merge adjacent panels`() {
+        val grid = page(
+            200,
+            300,
+            boxes = arrayOf(
+                box(10, 10, 190, 140),
+                box(10, 150, 190, 290),
+                box(10, 140, 22, 150), // 6% width overprint in the gutter
+            ),
+        )
+
+        val panels = PageAnalysis.panels(grid, PanelOrder.LeftToRight)
+
+        assertEquals(2, panels.size)
+        close(0.5f, panels[0].bottom)
+        close(0.5f, panels[1].top)
+    }
+
+    @Test
     fun `bubble across two panels does not merge them`() {
         val panels = PageAnalysis.panels(bubblePage(bubbleBottom = 170), PanelOrder.RightToLeft)
         assertEquals(2, panels.size)
