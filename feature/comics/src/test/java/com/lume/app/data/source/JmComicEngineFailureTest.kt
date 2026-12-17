@@ -16,14 +16,15 @@ class JmComicEngineFailureTest {
     }
 
     @Test
-    fun errorDetailsRedactUrlQueriesAndCredentialLikeValues() {
-        val detail = safeJmErrorDetails(
-            "Initialization failed at https://api.example.test/v1?token=hidden&other=value password=secret",
+    fun errorDetailsIncludeSanitizedCauseChain() {
+        val failure = IllegalStateException(
+            "outer failure",
+            java.io.IOException("https://api.example.test/v1?token=hidden", IllegalArgumentException("password=secret")),
         )
 
         assertEquals(
-            "Initialization failed at https://api.example.test/v1?[redacted] password=[redacted]",
-            detail,
+            "outer failure <- https://api.example.test/v1?[redacted] <- password=[redacted]",
+            safeJmFailureDetails(failure),
         )
     }
 }

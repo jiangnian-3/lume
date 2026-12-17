@@ -276,7 +276,7 @@ class JmComicEngine(
     private fun safeFailure(operation: String, error: Throwable): SourceFetchException {
         val failure = unwrapJmClientFailure(error)
         if (failure is InterruptedException) Thread.currentThread().interrupt()
-        val detail = safeJmErrorDetails(failure.message)?.let { ": $it" }.orEmpty()
+        val detail = safeJmFailureDetails(failure)?.let { ": $it" }.orEmpty()
         return SourceFetchException("${manifest.name}: $operation failed (${failure.javaClass.simpleName})$detail")
     }
 
@@ -293,6 +293,7 @@ class JmComicEngine(
             "www.cdngwc.net",
             "www.cdngwc.club",
             "www.cdnutc.me",
+            "www.cdnbtd.me",
         )
         val API_HEADERS = mapOf(
             "Accept-Language" to "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7",
@@ -315,9 +316,24 @@ internal fun safeJmErrorDetails(message: String?): String? {
     return withoutSecrets.replace(WHITESPACE, " ").trim().take(MAX_ERROR_DETAIL_LENGTH).takeIf(String::isNotBlank)
 }
 
+internal fun safeJmFailureDetails(error: Throwable?): String? {
+    if (error == null) return null
+    val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+    val details = mutableListOf<String>()
+    var current: Throwable? = error
+    while (current != null && seen.add(current) && details.size < MAX_CAUSE_DETAILS) {
+        safeJmErrorDetails(current.message)?.let { detail ->
+            if (detail !in details) details += detail
+        }
+        current = current.cause
+    }
+    return details.joinToString(" <- ").take(MAX_ERROR_DETAIL_LENGTH).takeIf(String::isNotBlank)
+}
+
 private val URL_WITH_QUERY = Regex("""(?i)(https?://[^\s?#]+)[?#][^\s]*""")
 private val SECRET_ASSIGNMENT = Regex("""(?i)\b(token|password|authorization|cookie|api[_-]?key)\s*[:=]\s*[^,\s;]+""")
 private val WHITESPACE = Regex("\\s+")
+private const val MAX_CAUSE_DETAILS = 4
 private const val MAX_ERROR_DETAIL_LENGTH = 180
 
 internal object JmComicMapping {
