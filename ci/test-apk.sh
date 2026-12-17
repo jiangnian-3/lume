@@ -19,7 +19,9 @@ PAGED_REGEX='^(从右向左|RTL)$'
 TAP_ZONES_REGEX='^(点按左右边缘翻页|Tap left / right edge to turn pages)$'
 PAGED_READING_RTL=0
 PAGED_TAP_ZONES=0
-FRAME_COUNT="${FRAME_COUNT:-16}"
+# The first guided content page has up to 18 camera stops in the live Baozi
+# fixture; collect enough taps to reach its final stop instead of truncating it.
+FRAME_COUNT="${FRAME_COUNT:-19}"
 CURRENT_XML="evidence/current-ui.xml"
 APK=""
 
@@ -60,6 +62,7 @@ capture() {
     printf 'NO_VISIBLE_SEMANTIC_NODES package=%s; raw UI hierarchy is in %s.xml\n' "$PACKAGE_NAME" "$tag" > "$dir/$tag.ui-summary.txt"
   fi
   if [[ "$tag" == *-frame-* ]]; then
+    python3 ci/validate_guided_frame.py "$dir/$tag.png" || fail "guided frame contains no verifiable artwork: $tag"
     printf 'Filtered logcat: GuidedFrame, GuidedPanelCamera, PagedImageLoad, PanelSpotlight and all error priorities.\n' > "$dir/$tag.logcat.txt"
     adb logcat -d -v threadtime -s GuidedFrame:D GuidedPanelCamera:D PagedImageLoad:D PanelSpotlight:D '*:E' >> "$dir/$tag.logcat.txt"
   else
@@ -256,6 +259,8 @@ assert_reader_healthy() {
 assert_guided_panel_centered() {
   local mode="$1"
   local tag="$2"
+  python3 ci/validate_guided_geometry.py "$mode" "$tag" "evidence/frames/$tag.logcat.txt" \
+    || fail "guided $mode panel is not centered and viewport-filling in $tag"
   python3 - "$mode" "$tag" "evidence/frames/$tag.logcat.txt" <<'PY' || fail "guided $mode aperture was not centered in $tag"
 import re
 import sys
@@ -363,6 +368,8 @@ open_baozi_popular_cover() {
   sleep 5
   assert_reader_healthy
   capture "baozi-popular-cover"
+  python3 ci/validate_baozi_cover.py evidence/states/baozi-popular-cover.png evidence/states/baozi-popular-cover.xml \
+    || fail "Baozi popular cover screenshot contains only a placeholder or flat image"
   echo "BAOZI_POPULAR_COVER_CAPTURED source=包子漫画 title=$popular_title"
 }
 
@@ -541,6 +548,12 @@ adb shell pm clear "$PACKAGE_NAME" | tee evidence/pm-clear-second.txt
 open_title_and_episode
 configure_guided_mode "$WEBTOON_REGEX" "webtoon"
 capture_guided_frames "webtoon"
+
+# Require every camera stop on the first real content page, including the final
+# panel/slice. A fixed screenshot count alone can pass while silently truncating
+# the lower panels of the page.
+python3 ci/validate_guided_sequence.py paged evidence/frames || fail "paged guided sequence did not capture every stop on the first content page"
+python3 ci/validate_guided_sequence.py webtoon evidence/frames || fail "webtoon guided sequence did not capture every stop on the first content page"
 
 expected_frames=$(((FRAME_COUNT + 1) * 2))
 actual_frames="$(find evidence/frames -maxdepth 1 -type f -name '*-frame-*.png' | wc -l)"
