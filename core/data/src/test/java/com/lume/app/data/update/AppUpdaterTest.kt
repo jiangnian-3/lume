@@ -30,7 +30,7 @@ class AppUpdaterTest {
             tagPrefix = null,
             expectedPackage = "com.lume.app",
             expectedTag = "v1.29.1",
-            verify = { payload, signature -> payload.contentEquals(bytes) && signature == "test-envelope" },,
+            verify = { payload, signature -> payload.contentEquals(bytes) && signature == "test-envelope" },
         )
         assertEquals("1.29.1", release?.version)
         assertEquals(99L, release?.versionCode)

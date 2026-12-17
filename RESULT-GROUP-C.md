@@ -1,6 +1,6 @@
 # Group C — 地址/更新安全与 Generic 强化
 
-状态：**未完成验收，不能合并/交付为已完成**。本记录截至 2026-12-18；没有运行本地 Gradle，没有推送到 `fork`，也没有可引用的 GitHub Actions run、Emulator UI 截图或 APK。共享分支上还包括 phase3 的 A/B/镜头修改，需在主会话集成后按要求推送 `fork/zh-cn` 才能触发 CI。
+状态：**未完成验收，不能合并/交付为已完成**。本记录截至 2026-12-18；没有运行本地 Gradle。共享工作树已在 `zh-cn` 集成提交 `d15aba990634d925a5b0b2ea4e8d616cea30f141` 并推送 `fork/zh-cn`；GitHub Actions `zh-build` run `50117356168` 正在运行，尚无结论/截图/APK。该集成提交也包含 A/B/镜头的共享变更；验收仍按全流程执行。
 
 ## 交付范围与当前实现
 
@@ -35,7 +35,7 @@
 - PyYAML 解析 Release、Translate Release、zh-build workflow，并对所有嵌入的 `run` shell 执行 `bash -n`
 - 用非发布临时 manifest 执行离线 signer；脚本自验 + 独立 OpenSSL Ed25519 验证成功
 
-尚未运行/取得：任何 Gradle/Kotlin 编译或 JVM 单测、Android connected instrumentation、release R8、真实 update 下载/安装、Emulator real-site reader screenshot、GitHub Actions CI、实际 APK 和手机 Download 回读。按约束不在本机运行 Gradle；所有构建应推到 `fork` 的 `zh-cn` Actions。
+尚未运行/取得：任何 Gradle/Kotlin 编译或 JVM 单测、Android connected instrumentation、release R8、真实 update 下载/安装、Emulator real-site reader screenshot、**已完成的** GitHub Actions CI 结论、实际 APK 和手机 Download 回读。Actions run `50117356168` 正在运行；按约束不在本机运行 Gradle；构建应由 `fork/zh-cn` Actions 完成。
 
 ## 已处理的独立审查问题
 
@@ -49,4 +49,4 @@
 4. 独立 hosts 镜像与中国网络可达性未建立；若没有授权托管来源，要在交付报告中保留为已知部署限制，不得把 raw+jsDelivr 说成独立容灾。
 5. 获得实际已签 manga APK 后，按主会话安排同签名 APK 到手机 Download，回读字节数和 SHA-256；不远程安装。条漫相机最终效果仍待 Zachary 真机直接验收。
 
-**结论：** Group C 的关键代码/工具已形成一套可审查的实现草案，并通过静态/Python 签名生成检查；但最关键的 Kotlin、CI、真实 Emulator 渲染、production release/镜像与手机证据缺失，**不得标记完成**。
+**结论：** Group C 的关键代码/工具已形成一套可审查的实现草案，并通过静态/Python 签名生成检查；CI 已启动但未完成，Kotlin、Emulator、production release/镜像与手机证据缺失，**不得标记完成**。

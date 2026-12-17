@@ -1,6 +1,6 @@
 # Lume Phase 3 — 工作记录
 
-更新时间：2026-12-18（UTC 时间未记录）。状态：未完成。镜头取景与 Python 截图/几何校验已实现，历史非-Gradle回归曾 9 项通过；A/B 四源目前仍缺完整 CI/模拟器/UI 图证。C 组 12-18 复核后修了独立 metadata Ed25519 签名/离线 draft 发布、generic 图片下载头与 token、存储 pack 实际 manifest 校验、HTTPS/loopback 边界和 hosts 到期回退；本轮 Python/shell/YAML/签名静态检查通过，但这些 Kotlin 变更尚未编译。Baozi HTTP 200 探针不是 App reader 证据。尚无本轮 GitHub Actions run、Emulator 截图、Release APK、手机 Download 回读；独立托管镜像仍未配置。真机镜头还需 Zachary 验收，绝不把当前进展描述为完成。
+更新时间：2026-12-18（UTC 时间未记录）。状态：未完成。镜头取景与 Python 截图/几何校验已实现，历史非-Gradle回归曾 9 项通过；A/B 四源目前仍缺完整 CI/模拟器/UI 图证。C 组 12-18 复核后修了独立 metadata Ed25519 签名/离线 draft 发布、generic 图片下载头与 token、存储 pack 实际 manifest 校验、HTTPS/loopback 边界和 hosts 到期回退；本轮 Python/shell/YAML/签名静态检查通过，但这些 Kotlin 变更尚未编译。共享集成提交 `d15aba990634d925a5b0b2ea4e8d616cea30f141` 已推送 `fork/zh-cn`；GitHub Actions run `50117356168` 运行中，尚无结论/截图/APK。Baozi HTTP 200 探针不是 App reader 证据。独立托管镜像仍未配置；真机镜头还需 Zachary 验收，绝不把当前进展描述为完成。
 
 ## 本轮新增的真实公开源探针（2026-12-17 15:04 UTC）
 
@@ -14,7 +14,7 @@
 
 ## C 组 2026-12-18 续跑状态（未验收）
 
-最新实现、独立审查发现的问题与修复、静态检查结果及所有未完成门禁见 [`RESULT-GROUP-C.md`](RESULT-GROUP-C.md)。本轮把历史审查中“仍用 APK RSA key 签 metadata”的结论改为独立 offline Ed25519 metadata key，并重新签了 hosts fixture；又修正下载页图片请求未带 generic `imageHeaders`/fixed token、persisted pack validation base URL 不真实、HTTP 泛型源实际不通和 hosts 到期后进程内 overrides 不回退的问题。新增代码仍未跑 Kotlin 或 Android；未推 `fork`、无 CI run、无 Emulator PNG、无 APK 或手机回读。以下旧 C 审查记录只保留作历史问题发现，不代表当前代码。
+最新实现、独立审查发现的问题与修复、静态检查结果及所有未完成门禁见 [`RESULT-GROUP-C.md`](RESULT-GROUP-C.md)。本轮把历史审查中“仍用 APK RSA key 签 metadata”的结论改为独立 offline Ed25519 metadata key，并重新签了 hosts fixture；又修正下载页图片请求未带 generic `imageHeaders`/fixed token、persisted pack validation base URL 不真实、HTTP 泛型源实际不通和 hosts 到期后进程内 overrides 不回退的问题。集成提交已推送 `fork`，CI run `50117356168` 正在运行；仍未得到 Kotlin/Android CI 结论、Emulator PNG、APK 或手机回读。以下旧 C 审查记录只保留作历史问题发现，不代表当前代码。
 
 ## 历史 C 组独立静态审查提示（2026-12-17 14:43 UTC；已被 12-18 续跑部分替换）
 
