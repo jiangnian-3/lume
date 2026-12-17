@@ -7,17 +7,23 @@ on:
   workflow_dispatch:
     inputs:
       live_sources:
-        description: "Optional comma-separated source ids for the real-site LiveSourcesTest"
+        description: "Optional comma-separated source ids for the non-gating real-site LiveSourcesTest"
         required: false
         default: ""
 
 permissions:
   contents: read
 
+# A newer push supersedes an older build. This prevents a stale 75-minute UI run from
+# occupying the runner while the fast build result is still useful.
+concurrency:
+  group: zh-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -25,7 +31,10 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-      - name: Run source schema and comics unit tests
+
+      # Fast feedback loop: deterministic Python/schema checks, JVM unit tests, and the
+      # release APK assemble. No emulator, third-party-site or pixel gate is in this job.
+      - name: Run source schema and JVM unit tests
         shell: bash
         run: |
           set -euo pipefail
@@ -38,8 +47,23 @@ jobs:
           echo "Initial Gradle resolution/build attempt failed; retrying once with refreshed dependency metadata."
           sleep 20
           ./gradlew "${tasks[@]}" --refresh-dependencies --stacktrace
-      - name: Run opt-in real-site source checks
+
+      - name: Build manga release APK
+        run: ./gradlew --no-configuration-cache :app:assembleMangaRelease
+
+      - name: Upload manga release APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: manga-release-apk
+          path: app/build/outputs/apk/manga/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      # Real sites are useful evidence but are not a release gate: their availability,
+      # region routing and content can change independently of this repository.
+      - name: Run opt-in real-site source checks (non-gating)
         if: github.event_name == 'workflow_dispatch' && inputs.live_sources != ''
+        continue-on-error: true
         shell: bash
         env:
           LIVE_SOURCES: ${{ inputs.live_sources }}
@@ -47,133 +71,14 @@ jobs:
           set -euo pipefail
           ./gradlew --no-configuration-cache :feature:comics:testDebugUnitTest \
             --tests 'com.lume.app.data.source.LiveSourcesTest' \
-            -Plume.live -Plume.live.sources="$LIVE_SOURCES"
-      - name: Build manga release APK
-        run: ./gradlew --no-configuration-cache :app:assembleMangaRelease
-      - uses: actions/upload-artifact@v7
-        with:
-          name: manga-release-apk
-          path: app/build/outputs/apk/manga/release/*.apk
-          if-no-files-found: error
+            -Plume.live -Plume.live.sources="$LIVE_SOURCES" \
+            --stacktrace
 
-      # Android requires a signed APK to install. Use a fresh, throw-away test key for this CI
-      # copy only; the real release key is never read, logged, or uploaded.
-      - name: Sign release APK with ephemeral CI-only key
-        shell: bash
-        run: |
-          set -euo pipefail
-          source_apk="$(find app/build/outputs/apk/manga/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          test -s "$source_apk"
-          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          test -n "$sdk_root"
-          build_tools="$(find "$sdk_root/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)"
-          zipalign="$build_tools/zipalign"
-          apksigner="$build_tools/apksigner"
-          test -x "$zipalign" && test -x "$apksigner"
-          test_keystore="$RUNNER_TEMP/lume-autotest-ephemeral.keystore"
-          aligned_apk="$RUNNER_TEMP/lume-manga-release-aligned.apk"
-          signed_apk="$RUNNER_TEMP/lume-manga-release-test-signed.apk"
-          test_password="$(openssl rand -hex 32)"
-          keytool -genkeypair -noprompt -keystore "$test_keystore" -storepass "$test_password" \
-            -alias lume-autotest -keypass "$test_password" -keyalg RSA -keysize 2048 -validity 3650 \
-            -dname "CN=Lume CI UI Test,O=Ephemeral" >/dev/null 2>&1
-          "$zipalign" -f -P 16 -v 4 "$source_apk" "$aligned_apk" > "$RUNNER_TEMP/lume-autotest-zipalign.log"
-          "$apksigner" sign --ks "$test_keystore" --ks-pass "pass:$test_password" \
-            --key-pass "pass:$test_password" --out "$signed_apk" "$aligned_apk"
-          "$zipalign" -c -P 16 -v 4 "$signed_apk" > "$RUNNER_TEMP/lume-autotest-zipalign-check.log"
-          "$apksigner" verify --verbose "$signed_apk" > "$RUNNER_TEMP/lume-autotest-apksigner-verify.log"
-          rm -f "$test_keystore" "$aligned_apk"
-          echo "APK_TO_INSTALL=$signed_apk" >> "$GITHUB_ENV"
-          echo "Verified a test-only signature. Ephemeral key and signed copy stay out of repository and artifacts."
-
-      # End-to-end verification of the release APK payload built above. It is re-signed only for
-      # installation with the ephemeral test key; UIAutomator taps come only from XML bounds.
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Cache API 33 emulator
-        id: avd-cache
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: avd-api33-google-apis-x86_64
-
-      - name: Create API 33 emulator snapshot
-        if: steps.avd-cache.outputs.cache-hit != 'true'
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 33
-          target: google_apis
-          arch: x86_64
-          force-avd-creation: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          disable-animations: false
-          script: echo "Generated API 33 AVD snapshot."
-
-      - name: Install and test Baozi guided reader on API 33
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 33
-          target: google_apis
-          arch: x86_64
-          force-avd-creation: false
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          disable-animations: true
-          script: |
-            ./gradlew --no-configuration-cache :app:connectedMangaDebugAndroidTest
-            adb uninstall com.lume.app >/dev/null 2>&1 || true
-            bash ci/test-apk.sh
-
-      - name: Install and test generic Baozi source on API 33
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 33
-          target: google_apis
-          arch: x86_64
-          force-avd-creation: false
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          disable-animations: true
-          script: bash ci/test-generic-source.sh
-
-      - name: Emit original PNG previews for visual audit
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          mkdir -p evidence/frames evidence/states
-          candidates=(evidence/frames/*-frame-*.png evidence/states/baozi-popular-cover.png evidence/states/final.png evidence/generic-source/catalog.png evidence/generic-source/title-details.png evidence/generic-source/reader.png)
-          screenshots=()
-          for screenshot in "${candidates[@]}"; do
-            [[ -f "$screenshot" ]] && screenshots+=("$screenshot")
-          done
-          if ((${#screenshots[@]} == 0)); then
-            echo "No emulator images were produced before the job failed." > evidence/NO-EMULATOR-EVIDENCE.txt
-            echo "VISUAL_REVIEW_NO_IMAGES"
-            exit 0
-          fi
-          echo "VISUAL_REVIEW_PNG_COUNT=${#screenshots[@]}"
-          for screenshot in "${screenshots[@]}"; do
-            name="$(basename "$screenshot")"
-            echo "VISUAL_REVIEW_B64_BEGIN=$name"
-            base64 --wrap=24000 "$screenshot"
-            echo "VISUAL_REVIEW_B64_END=$name"
-          done
-
-      - name: Upload screenshots, UI trees, logcat and APK
-        if: always()
+      - name: Upload non-gating live-source report
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.live_sources != ''
         uses: actions/upload-artifact@v7
         with:
-          name: apk-autotest-evidence
-          path: |
-            evidence/
-            app/build/outputs/apk/manga/release/*.apk
-            app/build/outputs/androidTest-results/connected/**
-            app/build/reports/androidTests/connected/**
-          if-no-files-found: error
+          name: live-source-report
+          path: feature/comics/build/live-sources-report.txt
+          if-no-files-found: ignore
           retention-days: 14

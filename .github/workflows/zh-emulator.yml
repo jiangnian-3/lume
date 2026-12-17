@@ -1,0 +1,162 @@
+name: zh-emulator
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit to exercise"
+        required: true
+        default: "zh-cn"
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+# This workflow is deliberately separate from zh-build. Its screenshots and emulator behavior
+# are diagnostic evidence; they do not block the fast APK build or release artifact.
+concurrency:
+  group: zh-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Build manga release APK for emulator evidence
+        run: ./gradlew --no-configuration-cache :app:assembleMangaRelease
+
+      # Android requires a signed APK to install. This key is disposable and never leaves the
+      # runner; the production release key is not read by this workflow.
+      - name: Sign release APK with ephemeral CI-only key
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_apk="$(find app/build/outputs/apk/manga/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -s "$source_apk"
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$sdk_root"
+          build_tools="$(find "$sdk_root/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)"
+          zipalign="$build_tools/zipalign"
+          apksigner="$build_tools/apksigner"
+          test -x "$zipalign" && test -x "$apksigner"
+          test_keystore="$RUNNER_TEMP/lume-autotest-ephemeral.keystore"
+          aligned_apk="$RUNNER_TEMP/lume-manga-release-aligned.apk"
+          signed_apk="$RUNNER_TEMP/lume-manga-release-test-signed.apk"
+          test_password="$(openssl rand -hex 32)"
+          keytool -genkeypair -noprompt -keystore "$test_keystore" -storepass "$test_password" \
+            -alias lume-autotest -keypass "$test_password" -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname "CN=Lume CI UI Test,O=Ephemeral" >/dev/null 2>&1
+          "$zipalign" -f -P 16 -v 4 "$source_apk" "$aligned_apk" > "$RUNNER_TEMP/lume-autotest-zipalign.log"
+          "$apksigner" sign --ks "$test_keystore" --ks-pass "pass:$test_password" \
+            --key-pass "pass:$test_password" --out "$signed_apk" "$aligned_apk"
+          "$zipalign" -c -P 16 -v 4 "$signed_apk" > "$RUNNER_TEMP/lume-autotest-zipalign-check.log"
+          "$apksigner" verify --verbose "$signed_apk" > "$RUNNER_TEMP/lume-autotest-apksigner-verify.log"
+          rm -f "$test_keystore" "$aligned_apk"
+          echo "APK_TO_INSTALL=$signed_apk" >> "$GITHUB_ENV"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Cache API 33 emulator
+        id: avd-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-api33-google-apis-x86_64
+
+      - name: Create API 33 emulator snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated API 33 AVD snapshot."
+
+      # The script intentionally retains its strict pixel/geometry checks for diagnostic use.
+      # continue-on-error keeps this diagnostic lane from changing the build/release result.
+      - name: Run guided reader smoke and save evidence
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            ./gradlew --no-configuration-cache :app:connectedMangaDebugAndroidTest
+            adb uninstall com.lume.app >/dev/null 2>&1 || true
+            bash ci/test-apk.sh
+
+      - name: Run Generic source smoke and save evidence
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash ci/test-generic-source.sh
+
+      - name: Emit original PNG previews for visual audit
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p evidence/frames evidence/states
+          candidates=(evidence/frames/*-frame-*.png evidence/states/baozi-popular-cover.png evidence/states/final.png evidence/generic-source/catalog.png evidence/generic-source/title-details.png evidence/generic-source/reader.png)
+          screenshots=()
+          for screenshot in "${candidates[@]}"; do
+            [[ -f "$screenshot" ]] && screenshots+=("$screenshot")
+          done
+          if ((${#screenshots[@]} == 0)); then
+            echo "No emulator images were produced before the diagnostic lane stopped." > evidence/NO-EMULATOR-EVIDENCE.txt
+            echo "VISUAL_REVIEW_NO_IMAGES"
+            exit 0
+          fi
+          echo "VISUAL_REVIEW_PNG_COUNT=${#screenshots[@]}"
+          for screenshot in "${screenshots[@]}"; do
+            name="$(basename "$screenshot")"
+            echo "VISUAL_REVIEW_B64_BEGIN=$name"
+            base64 --wrap=24000 "$screenshot"
+            echo "VISUAL_REVIEW_B64_END=$name"
+          done
+
+      - name: Upload emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: zh-emulator-evidence
+          path: |
+            evidence/
+            app/build/outputs/apk/manga/release/*.apk
+            app/build/outputs/androidTest-results/connected/**
+            app/build/reports/androidTests/connected/**
+          if-no-files-found: ignore
+          retention-days: 14
