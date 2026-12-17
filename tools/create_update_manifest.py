@@ -68,7 +68,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         manifest = build_manifest(args.kind, args.tag, args.version_name, args.version_code, args.apk_root)
-        # Stable exact UTF-8 bytes: the detached RSA signature covers these bytes including the LF.
+        # Stable exact UTF-8 bytes: the detached Ed25519 envelope covers these bytes including the LF.
         payload = (json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(payload)

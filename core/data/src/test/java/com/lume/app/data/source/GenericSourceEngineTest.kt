@@ -17,9 +17,10 @@ import java.net.InetSocketAddress
 class GenericSourceEngineTest {
     @Test
     fun dynamicEndpointValuesCannotChangeOrigin() = runBlocking {
+        val raw = apiPack().replace("\"details\":\"/api/title/{id}\"", "\"details\":\"{id}\"")
         val manifest = SourceManifest(
             id = "generic-origin-test", name = "Origin test", engine = "generic", baseUrl = "https://source.example",
-            engineConfig = Json.parseToJsonElement(apiPack()).jsonObject["engineConfig"]!!.jsonObject,
+            engineConfig = Json.parseToJsonElement(raw).jsonObject["engineConfig"]!!.jsonObject,
         )
         val engine = GenericSourceEngine(manifest, AppHttp(CookieJar.NO_COOKIES))
         val error = runCatching { engine.getTitle("https://evil.example/title") }.exceptionOrNull()
