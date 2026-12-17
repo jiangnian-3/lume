@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.KeyPairGenerator
 import java.security.Signature
-import java.security.interfaces.EdECPublicKey
+import java.security.PublicKey
 import java.util.Base64
 
 class SignedMetadataVerifierTest {
@@ -15,7 +15,7 @@ class SignedMetadataVerifierTest {
         val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
         val bytes = "{\"schemaVersion\":1,\"versionCode\":99}".toByteArray()
         val signature = Signature.getInstance("Ed25519").run { initSign(pair.private); update(bytes); sign() }
-        val publicKey = rawPublicKey(pair.public as EdECPublicKey)
+        val publicKey = rawPublicKey(pair.public)
         val envelope = SignedMetadataVerifier.envelope("test-key", signature)
         val keys = mapOf("test-key" to publicKey)
 
@@ -32,7 +32,7 @@ class SignedMetadataVerifierTest {
         assertEquals("ae8632eb722f5a4a2883ce016a754f80a12d604421d78034b9b365fcd6b38bab", SignedMetadataVerifier.pinnedKeySha256())
     }
 
-    private fun rawPublicKey(key: EdECPublicKey): ByteArray {
+    private fun rawPublicKey(key: PublicKey): ByteArray {
         // Tink Ed25519Verify expects RFC 8032's raw 32-byte public key, not the X.509 wrapper.
         val encoded = key.encoded
         return encoded.copyOfRange(encoded.size - 32, encoded.size)

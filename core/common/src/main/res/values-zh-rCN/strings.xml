@@ -699,6 +699,7 @@
     <string name="source_settings_title">%1$s 设置</string>
     <string name="source_settings_none">此书源没有设置项</string>
     <string name="source_settings_saved">设置已保存</string>
+    <string name="source_settings_save_failed">设置未能保存，原设置保持不变。</string>
     <string name="source_action_browse">浏览</string>
     <string name="source_action_settings">设置</string>
     <string name="source_action_credentials">账号登录信息</string>

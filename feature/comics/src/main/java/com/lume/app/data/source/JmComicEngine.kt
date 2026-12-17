@@ -213,12 +213,12 @@ class JmComicEngine(
         val uri = java.net.URI(url)
         val name = uri.path?.substringAfterLast('/')?.takeIf(String::isNotBlank) ?: "cover.jpg"
         return JmImage(
-            photoId = "0",
-            scrambleId = "1", // photoId < scrambleId makes JM's decoder leave ordinary covers unchanged.
-            filename = name,
-            url = url.substringBefore('?'),
-            queryParams = uri.rawQuery.orEmpty(),
-            sortOrder = 0,
+            "0",
+            "1", // photoId < scrambleId makes JM's decoder leave ordinary covers unchanged.
+            name,
+            url.substringBefore('?'),
+            uri.rawQuery.orEmpty(),
+            0,
         )
     }
 

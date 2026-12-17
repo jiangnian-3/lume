@@ -12,6 +12,18 @@ import kotlinx.serialization.json.JsonObject
 
 class WnacgParsingTest {
     @Test
+    fun popularAndLatestUseDistinctCatalogueRoutes() {
+        assertEquals(
+            "https://wnacg.com/albums-favorite_ranking-page-2-type-week.html",
+            WnacgParsing.listingUrl("https://wnacg.com/", page = 2, popular = true),
+        )
+        assertEquals(
+            "https://wnacg.com/albums-index-page-2.html",
+            WnacgParsing.listingUrl("https://wnacg.com", page = 2, popular = false),
+        )
+    }
+
+    @Test
     fun gallerySearchParsesIdsTitlesCoversAndNextPage() {
         val result = WnacgParsing.listing(fixture("list.html"), "https://wnacg.com/search/index.php?p=1", 1)
 

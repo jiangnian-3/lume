@@ -10,6 +10,11 @@ import org.junit.Test
 
 class CopyMangaParsingTest {
     @Test
+    fun largePageOffsetsDoNotOverflowInt() {
+        assertEquals(42_949_672_920L, CopyMangaParsing.offsetForPage(Int.MAX_VALUE, 20))
+    }
+
+    @Test
     fun searchUsesPathWordAndReportsOffsetPagination() {
         val results = CopyMangaParsing.results(fixture("search.json"), "/api/v3/search/comic")
         val page = CopyMangaParsing.listing(results, page = 1, limit = 20, baseUrl = "https://www.mangacopy.com")

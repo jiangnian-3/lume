@@ -17,6 +17,7 @@ import com.lume.app.domain.PackEntry
 import com.lume.app.domain.PackState
 import com.lume.app.domain.packState
 import com.lume.app.ui.shell.sourcesOfMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -258,8 +259,14 @@ class SourcesViewModel(private val app: AppContainer) : ViewModel() {
 
     fun saveSettings(id: String, values: Map<String, String>) {
         viewModelScope.launch {
-            app.sources.saveSettings(id, values)
-            _messages.send(app.app.getString(R.string.source_settings_saved))
+            try {
+                app.sources.saveSettings(id, values)
+                _messages.send(app.app.getString(R.string.source_settings_saved))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _messages.send(app.app.getString(R.string.source_settings_save_failed))
+            }
         }
     }
 

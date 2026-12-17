@@ -77,7 +77,7 @@ class CopyMangaEngine(
 
     private suspend fun listing(path: String, page: Int, extra: List<Pair<String, String>>): PagedResult<TitleSummary> {
         val safePage = page.coerceAtLeast(1)
-        val offset = (safePage - 1) * LIST_LIMIT
+        val offset = CopyMangaParsing.offsetForPage(safePage, LIST_LIMIT)
         val results = apiGet(
             path,
             listOf("limit" to LIST_LIMIT.toString(), "offset" to offset.toString()) + extra + ("platform" to PLATFORM),
@@ -110,6 +110,8 @@ class CopyMangaEngine(
         for (group in groups) {
             var offset = 0
             var pagesFetched = 0
+            var complete = false
+            val seenBatches = HashSet<List<String>>()
             while (pagesFetched < MAX_CHAPTER_PAGES) {
                 val results = apiGet(
                     "/api/v3/comic/${pathSegment(comicPath)}/group/${pathSegment(group.pathWord)}/chapters",
@@ -118,10 +120,28 @@ class CopyMangaEngine(
                 )
                 val batch = CopyMangaParsing.chapters(results, comicPath, group)
                 chapters += batch
-                val total = results.str("total")?.toIntOrNull()
-                if (batch.isEmpty() || (total != null && offset + batch.size >= total) || batch.size < CHAPTER_LIMIT) break
+                val total = results.obj()?.str("total")?.toLongOrNull()?.takeIf { it >= 0L }
+                if (batch.isEmpty()) {
+                    if (total != null && offset.toLong() < total) {
+                        throw SourceFetchException("CopyManga: chapter pagination ended early for ${group.name}")
+                    }
+                    complete = true
+                    break
+                }
+                val nextOffset = offset.toLong() + batch.size
+                val hasMore = total?.let { nextOffset < it } ?: (batch.size >= CHAPTER_LIMIT)
+                if (!hasMore) {
+                    complete = true
+                    break
+                }
+                if (!seenBatches.add(batch.map(Chapter::id))) {
+                    throw SourceFetchException("CopyManga: chapter pagination repeated a page for ${group.name}")
+                }
                 offset += batch.size
                 pagesFetched++
+            }
+            if (!complete) {
+                throw SourceFetchException("CopyManga: chapter list exceeded the $MAX_CHAPTER_PAGES-page safety limit for ${group.name}")
             }
         }
         return chapters.distinctBy(Chapter::id)
@@ -325,6 +345,12 @@ internal object CopyMangaParsing {
         return root["results"] ?: throw SourceFetchException("CopyManga $operation response is missing results")
     }
 
+    fun offsetForPage(page: Int, limit: Int): Long {
+        require(page >= 1) { "page must be positive" }
+        require(limit > 0) { "limit must be positive" }
+        return (page.toLong() - 1L) * limit.toLong()
+    }
+
     fun listing(results: JsonElement, page: Int, limit: Int, baseUrl: String): PagedResult<TitleSummary> {
         val obj = results as? JsonObject ?: throw SourceFetchException("CopyManga list results are not an object")
         val items = obj["list"].asArray().mapNotNull { row ->
@@ -338,9 +364,11 @@ internal object CopyMangaParsing {
                 latestChapter = comic["last_chapter"].objOrNull()?.str("name"),
             )
         }
-        val offset = obj.str("offset")?.toIntOrNull() ?: (page - 1) * limit
-        val total = obj.str("total")?.toIntOrNull()
-        return PagedResult(items = items, page = page, hasNext = total?.let { offset + items.size < it } ?: (items.size >= limit))
+        val offset = obj.str("offset")?.toLongOrNull()?.takeIf { it >= 0L }
+            ?: offsetForPage(page.coerceAtLeast(1), limit)
+        val total = obj.str("total")?.toLongOrNull()?.takeIf { it >= 0L }
+        val hasNext = total?.let { offset < it && items.size.toLong() < it - offset } ?: (items.size >= limit)
+        return PagedResult(items = items, page = page, hasNext = hasNext)
     }
 
     fun details(results: JsonElement, id: String, baseUrl: String): TitleDetails {

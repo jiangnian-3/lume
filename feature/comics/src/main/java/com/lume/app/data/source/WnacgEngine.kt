@@ -31,22 +31,22 @@ class WnacgEngine(
     }
 
     override suspend fun getHome(): HomeFeed {
-        val feed = listPage(page = 1)
-        return HomeFeed(spotlight = feed.items.take(12), latest = feed.items)
+        val popular = getPopular(1)
+        val latest = getLatest(1)
+        return HomeFeed(spotlight = popular.items.take(12), latest = latest.items)
     }
 
-    override suspend fun getPopular(page: Int): PagedResult<TitleSummary> = listPage(page)
+    override suspend fun getPopular(page: Int): PagedResult<TitleSummary> = listPage(page, popular = true)
     override suspend fun getLatest(page: Int): PagedResult<TitleSummary> = listPage(page)
 
     override suspend fun search(query: String, page: Int, filters: FilterList): PagedResult<TitleSummary> =
         listPage(page, query.trim())
 
-    private suspend fun listPage(page: Int, query: String = ""): PagedResult<TitleSummary> {
+    private suspend fun listPage(page: Int, query: String = "", popular: Boolean = false): PagedResult<TitleSummary> {
         val safePage = page.coerceAtLeast(1)
-        val url = if (query.isBlank()) {
-            "$base/albums-index-page-$safePage.html"
-        } else {
-            "$base/search/index.php?q=${urlEncode(query)}&syn=yes&f=_all&s=create_time_DESC&p=$safePage"
+        val url = when {
+            query.isNotBlank() -> "$base/search/index.php?q=${urlEncode(query)}&syn=yes&f=_all&s=create_time_DESC&p=$safePage"
+            else -> WnacgParsing.listingUrl(base, safePage, popular)
         }
         val referer = "$base/"
         val response = http.get(URI(url), source = manifest, headers = mapOf("Referer" to referer))
@@ -102,6 +102,12 @@ class WnacgEngine(
 
 /** Pure parsing functions backed by saved pages; no site scripts are evaluated. */
 internal object WnacgParsing {
+    fun listingUrl(baseUrl: String, page: Int, popular: Boolean): String {
+        val safePage = page.coerceAtLeast(1)
+        val suffix = if (popular) "albums-favorite_ranking-page-$safePage-type-week.html" else "albums-index-page-$safePage.html"
+        return "${baseUrl.trimEnd('/')}/$suffix"
+    }
+
     private val aidPattern = Regex("""photos-(?:index|slide|list|gallery)(?:-page-\d+)?-aid-(\d+)(?:-sid-\d+)?(?:-page-\d+)?\.html|(?:^|/)gallery/(\d+)(?:$|/)""", RegexOption.IGNORE_CASE)
     private val imgListMarker = Regex("""(?i)\bvar\s+imglist\s*=""")
     private val fastHostPattern = Regex("""(?is)\bvar\s+fast_img_host\s*=\s*(['"])(.*?)\1""")

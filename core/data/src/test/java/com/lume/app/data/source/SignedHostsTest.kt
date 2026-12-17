@@ -14,8 +14,9 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import java.security.KeyPairGenerator
+import java.security.PublicKey
 import java.security.Signature
-import java.security.interfaces.EdECPublicKey
+import java.security.PublicKey
 import java.util.Base64
 
 class SignedHostsTest {
@@ -24,7 +25,7 @@ class SignedHostsTest {
         val payload = document(configVersion = 3, issuedAt = NOW - 60, expiresAt = NOW + 600)
         val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
         val envelope = sign(payload, pair.private)
-        val parsed = verifyHostsPayload(payload, envelope, NOW, verifier(pair.public as EdECPublicKey))
+        val parsed = verifyHostsPayload(payload, envelope, NOW, verifier(pair.public))
 
         assertNotNull(parsed)
         assertEquals(3L, parsed!!.configVersion)
@@ -34,7 +35,7 @@ class SignedHostsTest {
     @Test
     fun rejectsTamperedExpiredFutureAndMalformedDocuments() {
         val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-        val verify = verifier(pair.public as EdECPublicKey)
+        val verify = verifier(pair.public)
         val fresh = document(configVersion = 2, issuedAt = NOW - 1, expiresAt = NOW + 1)
         val signed = sign(fresh, pair.private)
         assertNull(verifyHostsPayload(fresh + byteArrayOf(0x20), signed, NOW, verify))
@@ -80,7 +81,7 @@ class SignedHostsTest {
         assertTrue(isHostsVersionAcceptable(7, "aaa", 7, ""))
     }
 
-    private fun verifier(publicKey: EdECPublicKey): (ByteArray, String) -> Boolean = { bytes, envelope ->
+    private fun verifier(publicKey: PublicKey): (ByteArray, String) -> Boolean = { bytes, envelope ->
         SignedMetadataVerifier.verify(bytes, envelope, mapOf(TEST_KEY_ID to rawPublicKey(publicKey)))
     }
 
@@ -89,7 +90,7 @@ class SignedHostsTest {
         return SignedMetadataVerifier.envelope(TEST_KEY_ID, signature)
     }
 
-    private fun rawPublicKey(key: EdECPublicKey): ByteArray {
+    private fun rawPublicKey(key: PublicKey): ByteArray {
         val encoded = key.encoded
         return encoded.copyOfRange(encoded.size - 32, encoded.size)
     }

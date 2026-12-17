@@ -333,11 +333,21 @@ class SourceRegistry(
 
     /** Rebuilds [id]'s engine after its settings changed. */
     suspend fun saveSettings(id: String, values: Map<String, String>) {
-        prefs.setSourceSettings(id, values)
-        val base = baseManifests[id] ?: return
-        val next = _sources.value.toMutableList()
-        upsert(next, createEngine(base, values))
-        _sources.value = next
+        val base = baseManifests[id]
+        // Build first: source-specific settings (for example CopyManga's apiBase) may be invalid.
+        // Never persist values that cannot produce a usable replacement engine.
+        val replacement = base?.let { createEngine(it, values) }
+        try {
+            prefs.setSourceSettings(id, values)
+        } catch (error: Throwable) {
+            replacement?.let(::closeSourceIfPresent)
+            throw error
+        }
+        if (base != null && replacement != null) {
+            val next = _sources.value.toMutableList()
+            upsert(next, replacement)
+            _sources.value = next
+        }
     }
 
     /** Current setting values of [id] (only the ones changed from the defaults are stored). */
