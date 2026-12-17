@@ -318,7 +318,7 @@ internal fun safeJmErrorDetails(message: String?): String? {
 
 internal fun safeJmFailureDetails(error: Throwable?): String? {
     if (error == null) return null
-    val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+    val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
     val details = mutableListOf<String>()
     var current: Throwable? = error
     while (current != null && seen.add(current) && details.size < MAX_CAUSE_DETAILS) {
