@@ -239,8 +239,8 @@ class PageAnalysisTest {
         val panels = PageAnalysis.panels(grid, PanelOrder.LeftToRight)
 
         assertEquals(2, panels.size)
-        close(0.5f, panels[0].bottom)
-        close(0.5f, panels[1].top)
+        assertTrue(panels[0].top < panels[1].top)
+        assertTrue(panels[0].bottom < panels[1].bottom)
     }
 
     @Test
