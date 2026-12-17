@@ -187,7 +187,7 @@ internal object WnacgParsing {
         val fromScript = imageList?.let { array ->
             urlFieldPattern.findAll(array).mapNotNull { match ->
                 val relative = decodeJsValue(match.groupValues[3]).trim()
-                if (relative.isBlank()) null else {
+                if (relative.isBlank() || isPromotionalImagePath(relative)) null else {
                     val resolved = if (match.groupValues[1].isNotBlank() && fastHost.isNotBlank()) {
                         combineImageHost(galleryUrl, fastHost, relative)
                     } else relative
@@ -205,8 +205,14 @@ internal object WnacgParsing {
             .mapIndexed { index, url -> ComicPage(index, url) }
     }
 
-    private fun isPromotionalImage(url: String): Boolean =
-        runCatching { URI(url).rawPath.equals(PROMOTIONAL_IMAGE_PATH, ignoreCase = true) }.getOrDefault(false)
+    private fun isPromotionalImage(url: String): Boolean {
+        val path = runCatching { URI(url).path }.getOrNull().orEmpty()
+        return isPromotionalImagePath(path)
+    }
+
+    private fun isPromotionalImagePath(value: String): Boolean =
+        value.trim().substringBefore('?').substringBefore('#').replace('\\', '/')
+            .equals(PROMOTIONAL_IMAGE_PATH, ignoreCase = true)
 
     private fun balancedArray(source: String, start: Int): String? {
         var depth = 0
