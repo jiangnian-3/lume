@@ -381,9 +381,9 @@ private fun ZoomableState.panelMove(panel: PageRect): Pair<Float, ZoomFocalPoint
 private suspend fun ZoomableState.resetGuidedPageView(animate: Boolean = false) {
     val move = panelMove(PageRect.Full) ?: return
     val animation = if (animate) {
-        tween(GUIDED_PANEL_CAMERA_ANIMATION_MS, easing = Motion.EmphasizedDecelerate)
+        tween<Float>(GUIDED_PANEL_CAMERA_ANIMATION_MS, easing = Motion.EmphasizedDecelerate)
     } else {
-        snap()
+        snap<Float>()
     }
     zoomTo(move.first, move.second, animationSpec = animation)
     Log.d("PagedGuidedReset", "scale=${move.first} minimum=${GUIDED_PANEL_MIN_SCALE} animate=$animate")
