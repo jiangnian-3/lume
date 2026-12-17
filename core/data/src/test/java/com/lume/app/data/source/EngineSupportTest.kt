@@ -27,6 +27,8 @@ class EngineSupportTest {
     fun resolveUrlHandlesPathsAndAbsoluteUrls() {
         assertEquals("https://site.org/series/x", resolveUrl("https://site.org", "/series/x").toString())
         assertEquals("https://cdn.org/a", resolveUrl("https://site.org", "//cdn.org/a").toString())
+        assertEquals("https://site.org/series/x", resolveUrl("https://site.org/series/one.html", "x").toString())
+        assertEquals("https://site.org/root/x", resolveUrl("https://site.org/series/one.html", "/root/x").toString())
         assertEquals("https://other.org/z", resolveUrl("https://site.org/", "https://other.org/z").toString())
     }
 

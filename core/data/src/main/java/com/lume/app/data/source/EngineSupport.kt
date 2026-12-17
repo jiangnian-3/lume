@@ -50,8 +50,7 @@ fun pathSegment(value: String): String =
 fun resolveUrl(base: String, pathOrUrl: String): URI {
     val trimmed = pathOrUrl.trim()
     if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return URI(trimmed)
-    if (trimmed.startsWith("//")) return URI("https:$trimmed")
-    return URI(base.trimEnd('/') + "/").resolve(trimmed.trimStart('/'))
+    return URI(base).resolve(trimmed)
 }
 
 /** The first path segment of a title id (`slug` or `slug/rest`); the whole id when that is blank. */
