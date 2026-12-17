@@ -62,11 +62,13 @@ class GenericSourceEngine private constructor(
             val root = parseJson(body, operation)
             jsonPath(root, spec.map.getValue("listPath")).mapNotNull { row ->
                 val id = jsonValue(row, spec.map.getValue("id")) ?: return@mapNotNull null
+                if (isUnresolvedTemplate(id)) return@mapNotNull null
                 val title = jsonValue(row, spec.map.getValue("title")) ?: return@mapNotNull null
+                if (isUnresolvedTemplate(title)) return@mapNotNull null
                 TitleSummary(
                     id = id,
                     title = title,
-                    coverUrl = jsonValue(row, spec.map.getValue("cover"))?.let(::imageUrl),
+                    coverUrl = jsonValue(row, spec.map.getValue("cover"))?.let(::safeImageUrl),
                     latestChapter = jsonValue(row, spec.map["latestChapter"]),
                 )
             }
@@ -74,11 +76,13 @@ class GenericSourceEngine private constructor(
             val doc = Jsoup.parse(body, base)
             doc.select(spec.map.getValue("listItems")).mapNotNull { row ->
                 val id = htmlValue(row, spec.map.getValue("id")) ?: return@mapNotNull null
+                if (isUnresolvedTemplate(id)) return@mapNotNull null
                 val title = htmlValue(row, spec.map.getValue("title")) ?: return@mapNotNull null
+                if (isUnresolvedTemplate(title)) return@mapNotNull null
                 TitleSummary(
                     id = id,
                     title = title,
-                    coverUrl = htmlValue(row, spec.map.getValue("cover"))?.let(::imageUrl),
+                    coverUrl = htmlValue(row, spec.map.getValue("cover"))?.let(::safeImageUrl),
                     latestChapter = htmlValue(row, spec.map["latestChapter"]),
                 )
             }
@@ -96,7 +100,7 @@ class GenericSourceEngine private constructor(
                 title = jsonValue(root, spec.map.getValue("detailTitle"))
                     ?: jsonValue(root, spec.map.getValue("title"))
                     ?: throw SourceFetchException("${manifest.name}: detail title missing at ${spec.map["detailTitle"]}"),
-                coverUrl = jsonValue(root, spec.map["detailCover"] ?: spec.map["cover"])?.let(::imageUrl),
+                coverUrl = jsonValue(root, spec.map["detailCover"] ?: spec.map["cover"])?.let(::safeImageUrl),
                 description = jsonValue(root, spec.map["description"] ?: ""),
                 authors = jsonValue(root, spec.map["author"] ?: "")?.split(',')?.map { it.trim() }.orEmpty(),
                 genres = jsonList(root, spec.map["genres"]),
@@ -108,7 +112,7 @@ class GenericSourceEngine private constructor(
                 title = htmlValue(doc, spec.map.getValue("detailTitle"))
                     ?: htmlValue(doc, spec.map.getValue("title"))
                     ?: throw SourceFetchException("${manifest.name}: detail title missing; selector ${spec.map["detailTitle"]}"),
-                coverUrl = htmlValue(doc, spec.map["detailCover"] ?: spec.map["cover"])?.let(::imageUrl),
+                coverUrl = htmlValue(doc, spec.map["detailCover"] ?: spec.map["cover"])?.let(::safeImageUrl),
                 description = htmlValue(doc, spec.map["description"] ?: ""),
                 authors = htmlValue(doc, spec.map["author"] ?: "")?.split(',')?.map { it.trim() }.orEmpty(),
                 genres = htmlValues(doc, spec.map["genres"] ?: ""),
@@ -150,7 +154,12 @@ class GenericSourceEngine private constructor(
             val doc = Jsoup.parse(body, chapter.url.ifBlank { base })
             doc.select(spec.map.getValue("pageItems")).mapNotNull { htmlValue(it, spec.map.getValue("imageUrl")) }
         }
-        val pages = urls.filter(String::isNotBlank).distinct().mapIndexed { index, url -> ComicPage(index, imageUrl(url)) }
+        val pages = urls.asSequence()
+            .filter(String::isNotBlank)
+            .mapNotNull(::safeImageUrl)
+            .distinct()
+            .mapIndexed { index, url -> ComicPage(index, url) }
+            .toList()
         if (pages.isEmpty()) throw SourceFetchException("${manifest.name}: no page images; check generic.mapping.pagesPath/pageItems and imageUrl")
         return pages
     }
@@ -215,6 +224,18 @@ class GenericSourceEngine private constructor(
         return safeHttpUri(runCatching { URI(rewritten) }.getOrNull()
             ?: throw SourceFetchException("${manifest.name}: image URL rewrite produced an invalid HTTP(S) URL")).toString()
     }
+
+    private fun safeImageUrl(value: String): String? {
+        if (isUnresolvedTemplate(value)) return null
+        return try {
+            imageUrl(value)
+        } catch (_: Exception) {
+            // Bad or template-backed optional image fields must not abort an otherwise readable list.
+            null
+        }
+    }
+
+    private fun isUnresolvedTemplate(value: String): Boolean = "{{" in value || "}}" in value
 
     private fun safeHttpUri(uri: URI): URI {
         val scheme = uri.scheme?.lowercase()

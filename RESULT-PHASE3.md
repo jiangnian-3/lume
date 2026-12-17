@@ -1,6 +1,15 @@
 # Lume Phase 3 — 工作记录
 
-更新时间：2026-12-18（UTC 时间未记录）。状态：未完成。镜头取景与 Python 截图/几何校验已实现，历史非-Gradle回归曾 9 项通过；A/B 四源目前仍缺完整 CI/模拟器/UI 图证。C 组 12-18 复核后修了独立 metadata Ed25519 签名/离线 draft 发布、generic 图片下载头与 token、存储 pack 实际 manifest 校验、HTTPS/loopback 边界和 hosts 到期回退；本轮 Python/shell/YAML/签名静态检查通过，但这些 Kotlin 变更尚未编译。共享集成提交 `d15aba990634d925a5b0b2ea4e8d616cea30f141` 已推送 `fork/zh-cn`；GitHub Actions run `50117356168` 运行中，尚无结论/截图/APK。Baozi HTTP 200 探针不是 App reader 证据。独立托管镜像仍未配置；真机镜头还需 Zachary 验收，绝不把当前进展描述为完成。
+更新时间：2026-12-18 04:06 CST。状态：**未完成**。当前 `zh-cn`/`fork/zh-cn` HEAD 为 `516af4034f23ffc91479706cf9a6e097df564fc2`。最新 CI run `50138191734` 的 Kotlin/JVM tests、Manga release 构建、临时 CI 签名及 Android instrumentation 均通过，但 API 33 UI smoke 在进入阅读器前失败；根因已从日志、失败截图及公开页面结构定位到 Generic HTML 引擎把 Baozi `amp-list` 中的 AMP Mustache 模板卡片（`{{comic_id}}`、`{{name}}`）当作真实条目解析，随后对模板封面 URL 构造 `URI` 时抛 `Illegal character in path`，目录只显示 Retry。已在未提交的 `GenericSourceEngine.kt` 中过滤双大括号模板 ID/标题，并让无效可选封面/图片不再中断整页；回归测试补入模板卡片及坏封面场景。该修复尚未推送、未获 CI 验证。此前 run 的已构建 APK 仅为未签名发布产物/临时 CI 签名测试副本，不是最终同证书交付物。四源真实 App 流程、Pica 登录、Generic/Baozi 实际出图、更新回滚/篡改负测、正式签名 APK 与手机 Download 回读仍未验收；镜头体验还须 Zachary 真机测试。不得宣称 Phase 3 完成。
+
+## 最新续跑与 CI 实证（2026-12-18 04:06 CST）
+
+- 当前 `fork/zh-cn` HEAD：`516af40`（完整 SHA `516af4034f23ffc91479706cf9a6e097df564fc2`），工作树另有未提交的 `RESULT-PHASE3.md`、`GenericSourceEngine.kt` 与 `GenericSourceEngineTest.kt` 修改。
+- Run `50138191734`（head `516af40`）：source schema/comics JVM tests、Manga release APK、临时 CI-only 签名、以及 Android instrumentation tests 都通过；后续 `ci/test-apk.sh` 在 `OPEN_BAOZI_POPULAR_AND_CAPTURE_COVER` 阶段失败，读者/引导镜头和 Generic reader 阶段未运行。失败 screenshot `work/ci/run-50138191734-artifacts/apk-autotest-evidence/evidence/states/baozi-popular-cover.png` 已亲自检查：目录显示 Retry 和 `Illegal character in path at index 36: https://static-tw.baozimh.com/cover/{comic_id}.jpg?...`，不是镜头截图，也不是实际读者图。完整失败日志保存在 `work/ci/run-50138191734-failed.log`。
+- 根因：新鲜的公开 Baozi listing HTML 中，真实 SSR 卡片后包含 `amp-list` 的 `<template type="amp-mustache">`，模板属性里有 `/comic/{{comic_id}}`、标题 `{{name}}` 和 `/cover/{{comic_id}}.jpg`。Native `BaoziParsing` 已过滤 unresolved `{{...}}` href/图片；Generic HTML listing 过去没有模板过滤，导致其 URI 解析异常中断列表。仅靠调整 Selector/图片域名并不能解决 ID 与标题也是模板值的问题。
+- 修复已在本地工作树实现并加 `GenericSourceEngineTest.genericHtmlFlowUsesConfiguredRulesForListingDetailsChaptersAndPages` 回归样例：JSON/HTML listings 会跳过 unresolved double-brace ID/title；异常/未解析可选 cover 不再中断 listing；pages 中坏 URL 会被跳过，空页仍会报明确错误。更新前备份在 `backups/phase3-generic-template-pre-20261218-0358/`，报告更新前副本在 `backups/phase3-report-pre-run501381-20261218-0406/`。目前只跑了 `git diff --check`，没有在本机运行 Gradle；新 Kotlin 测试与修复要由下一次 CI 验证。
+- Run `50138191734` artifact 中未签名 release APK 为 **8,132,212 bytes**，SHA-256 `e0aee2840af145698041589da7a3be12715effd6c9e66b90d4583185cfbd0cd8`；临时 CI 签名副本为 **8,183,203 bytes**、SHA-256 `558e01e844b17423b69410bc624c5f1d60c250bc696733f1f215ec6286402907`。后者证书为 ephemeral CI-only key，仅用于安装冒烟；两个文件都不是手机交付物。正常 push 的 opt-in real-source 检查跳过，四源 live workflow 尚需单独调度。
+
 
 ## 本轮新增的真实公开源探针（2026-12-17 15:04 UTC）
 

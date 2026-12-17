@@ -10,6 +10,7 @@ import okhttp3.CookieJar
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetSocketAddress
@@ -155,7 +156,7 @@ class GenericSourceEngineTest {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
             val response = when (exchange.requestURI.path) {
-                "/catalog" -> """<div class="comics-card"><a class="comics-card__poster" href="/comic/one" title="作品一"><amp-img src="/cover.jpg"></amp-img></a><a class="comics-card__info"><small>更新到第一章</small></a></div>"""
+                "/catalog" -> """<div class="comics-card"><a class="comics-card__poster" href="/comic/one" title="作品一"><amp-img src="/cover.jpg"></amp-img></a><a class="comics-card__info"><small>更新到第一章</small></a></div><div class="comics-card"><a class="comics-card__poster" href="/comic/{{comic_id}}" title="{{name}}"><amp-img src="https://static-tw.baozimh.com/cover/{{comic_id}}.jpg?w=285&amp;h=375&amp;q=100"></amp-img></a></div><div class="comics-card"><a class="comics-card__poster" href="/comic/no-cover" title="无封面漫画"><amp-img src="https://static-tw.baozimh.com/cover/{comic_id}.jpg?w=285&amp;h=375&amp;q=100"></amp-img></a></div>"""
                 "/comic/one" -> """<h1 class="detail-title">作品一</h1><p class="description">简介</p><a class="chapter" href="/chapter/one">第一章</a>"""
                 "/chapter/one" -> """<amp-img class="page" data-src="/images/one.jpg" src="/placeholder.jpg"></amp-img>"""
                 else -> "not found"
@@ -175,16 +176,19 @@ class GenericSourceEngineTest {
             val http = AppHttp(CookieJar.NO_COOKIES)
             assertTrue(http.servers.register(base))
             val engine = GenericSourceEngine(manifest, http, allowLoopbackHttpForTesting = true)
-            val listing = engine.getPopular(1).items.single()
-            assertEquals("/comic/one", listing.id)
-            assertEquals("作品一", listing.title)
-            assertEquals("$base/cover.jpg", listing.coverUrl)
-            assertTrue(listing.latestChapter.orEmpty().contains("更新到第一章"))
+            val listing = engine.getPopular(1).items
+            assertEquals(2, listing.size)
+            assertEquals("/comic/one", listing[0].id)
+            assertEquals("作品一", listing[0].title)
+            assertEquals("$base/cover.jpg", listing[0].coverUrl)
+            assertEquals("/comic/no-cover", listing[1].id)
+            assertNull(listing[1].coverUrl)
+            assertTrue(listing[0].latestChapter.orEmpty().contains("更新到第一章"))
 
-            val title = engine.getTitle(listing.id)
+            val title = engine.getTitle(listing[0].id)
             assertEquals("作品一", title.title)
             assertEquals("简介", title.description)
-            val chapter = engine.getChapters(listing.id).single()
+            val chapter = engine.getChapters(listing[0].id).single()
             assertEquals("第一章", chapter.title)
             assertEquals("$base/chapter/one", chapter.url)
             assertEquals("$base/images/one.jpg", engine.getPages(chapter).single().imageUrl)
