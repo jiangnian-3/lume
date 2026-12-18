@@ -54,7 +54,7 @@ class ImageDecryptTest {
         val masked = ImageDecrypt.xor(png, key.toByteArray())
         val url = ImageDecrypt.tag("https://static.example/chapters/c/p.png", key)
         client({ masked }, seen).newCall(Request.Builder().url(url).build()).execute().use { response ->
-            assertArrayEquals(png, response.body.bytes())
+            assertArrayEquals(png, response.body!!.bytes())
             assertEquals("image/png", response.header("Content-Type"))
         }
         assertEquals("https://static.example/chapters/c/p.png", seen.single().url.toString())
@@ -63,11 +63,11 @@ class ImageDecryptTest {
     @Test
     fun plainImagesAndUntaggedUrlsPassThrough() {
         client({ png }).newCall(Request.Builder().url(ImageDecrypt.tag("https://static.example/p.png", key)).build()).execute().use {
-            assertArrayEquals(png, it.body.bytes())
+            assertArrayEquals(png, it.body!!.bytes())
         }
         val masked = ImageDecrypt.xor(png, key.toByteArray())
         client({ masked }).newCall(Request.Builder().url("https://static.example/p.png").build()).execute().use {
-            assertArrayEquals(masked, it.body.bytes())
+            assertArrayEquals(masked, it.body!!.bytes())
         }
     }
 }
