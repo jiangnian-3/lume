@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.CookieJar
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
@@ -233,8 +234,18 @@ class GenericSourceEngineTest {
             val chapter = engine.getChapters(title.id).single()
             assertEquals("$base/chapter/1", chapter.url)
             assertEquals("$base/images/1.jpg", engine.getPages(chapter).single().imageUrl)
-            assertTrue("observed=$observed", observed.any { (method, line) -> method == "POST" && line.contains("q=%E9%9B%AA+%26+%E6%9C%88&page=1") })
-            assertTrue("observed=$observed", observed.any { (method, line) -> method == "POST" && line.contains("\"chapter\":\"chapter-1\"") && line.contains("\"sourceUrl\":\"$base/chapter/1\"") })
+            val formRequest = observed.firstOrNull { (method, line) -> method == "POST" && line.startsWith("/search?") }
+            assertTrue("observed=$observed", formRequest != null)
+            assertTrue(
+                "form=$formRequest",
+                formRequest?.second?.substringAfter('|')?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+                    ?.contains("q=雪 & 月&page=1") == true,
+            )
+            val jsonRequest = observed.firstOrNull { (method, line) -> method == "POST" && line.startsWith("/pages?") }
+            assertTrue("observed=$observed", jsonRequest != null)
+            val jsonBody = jsonRequest?.second?.substringAfter('|')?.let { Json.parseToJsonElement(it).jsonObject }
+            assertEquals("chapter-1", jsonBody?.get("chapter")?.jsonPrimitive?.content)
+            assertEquals("$base/chapter/1", jsonBody?.get("sourceUrl")?.jsonPrimitive?.content)
             assertTrue("observed=$observed", observed.any { (method, line) -> method == "GET" && line.startsWith("/title/one/chapters?") })
         } finally {
             server.stop(0)
