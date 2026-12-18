@@ -14,6 +14,7 @@ import com.lume.app.domain.SourceLoginRequiredException
 import com.lume.app.domain.SourceManifest
 import com.lume.app.domain.include
 import com.lume.app.domain.requireComic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.CookieJar
@@ -126,7 +127,17 @@ class LiveSourcesTest {
                 }
             }
             for (section in source.browseSections()) {
-                val items = source.search("", 1, section.filters).items
+                val items = try {
+                    source.search("", 1, section.filters).items
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    return@runBlocking Report(
+                        id,
+                        Status.FAIL,
+                        notes + "section ${section.id} failed (${error::class.simpleName})",
+                    )
+                }
                 if (items.isEmpty()) {
                     warn = true
                     notes += "section ${section.id} empty"
