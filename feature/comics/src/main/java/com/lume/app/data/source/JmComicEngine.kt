@@ -497,7 +497,7 @@ internal object JmComicMapping {
         val originalHost = uri.host?.lowercase().orEmpty()
         val hosts = (listOf(originalHost) + imageDomains)
             .map(String::trim)
-            .filter { it.matches(HOST) }
+            .filter { it.matches(HOST_PATTERN) }
             .distinct()
             .take(maxAttempts.coerceAtLeast(1))
         if (hosts.isEmpty()) return listOf(image)
@@ -521,6 +521,7 @@ internal object JmComicMapping {
         }
 
     private val IMAGE_FILENAME = Regex("[A-Za-z0-9._-]{1,160}")
+    private val HOST_PATTERN = Regex("[a-z0-9](?:[a-z0-9.-]{1,251}[a-z0-9])?")
     private val ID = Regex("[A-Za-z0-9_-]{1,80}")
 
     fun pages(sourceId: String, albumId: String, chapterId: String, imageCount: Int): List<ComicPage> =
