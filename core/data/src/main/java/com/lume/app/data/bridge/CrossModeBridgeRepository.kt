@@ -215,7 +215,7 @@ class CrossModeBridgeRepository(
                 .build()
             http.okHttp.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext emptyList()
-                parseAniListRelations(json, response.body.string(), targetKind)
+                parseAniListRelations(json, response.body?.string().orEmpty(), targetKind)
             }
         }
 

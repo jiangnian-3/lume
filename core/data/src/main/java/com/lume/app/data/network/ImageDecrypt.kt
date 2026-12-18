@@ -5,6 +5,7 @@ import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import java.io.IOException
 
 /**
  * Some sites serve chapter pages XOR-masked with a short repeating key (InkStory). The engine
@@ -38,7 +39,7 @@ class ImageDecryptInterceptor : Interceptor {
             .build()
         val response = chain.proceed(clean)
         if (!response.isSuccessful) return response
-        val raw = response.body.use { it.bytes() }
+        val raw = response.body?.use { it.bytes() } ?: throw IOException("Image response has no body")
         val plain = if (ImageBytes.extension(raw) != null) {
             raw
         } else {

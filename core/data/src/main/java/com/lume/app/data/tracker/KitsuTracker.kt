@@ -70,7 +70,7 @@ class KitsuTracker(
     private suspend fun storeTokens(form: FormBody): Boolean {
         val request = Request.Builder().url(OAUTH).post(form).build()
         return http.okHttp.newCall(request).execute().use { response ->
-            val text = response.body.string()
+            val text = response.body?.string().orEmpty()
             lastTokenStatus = if (response.isSuccessful) 0 else response.code
             if (!response.isSuccessful) return@use false
             val obj = json.parseToJsonElement(text).jsonObject
@@ -129,7 +129,7 @@ class KitsuTracker(
         if (q.isEmpty() || kind != MediaKind.Comics) return emptyList()
         return api({ url("$API/manga?filter[text]=${urlEncode(q)}&page[limit]=10").get() }) { response ->
             if (!response.isSuccessful) return@api emptyList()
-            val data = json.parseToJsonElement(response.body.string()).jsonObject["data"] as? JsonArray ?: return@api emptyList()
+            val data = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject["data"] as? JsonArray ?: return@api emptyList()
             data.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
                 val mangaId = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
@@ -161,7 +161,7 @@ class KitsuTracker(
         val userId = prefs.trackerValue(id, "user_id") ?: return null
         return api({ url("$API/library-entries?filter[userId]=$userId&filter[mangaId]=$remoteId&filter[kind]=manga").get() }) { response ->
             if (!response.isSuccessful) error("HTTP ${response.code}")
-            val first = (json.parseToJsonElement(response.body.string()).jsonObject["data"] as? JsonArray)?.firstOrNull() as? JsonObject
+            val first = (json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject["data"] as? JsonArray)?.firstOrNull() as? JsonObject
                 ?: return@api null
             val entryId = (first["id"] as? JsonPrimitive)?.contentOrNull ?: return@api null
             entryId to (first["attributes"] as? JsonObject ?: JsonObject(emptyMap()))

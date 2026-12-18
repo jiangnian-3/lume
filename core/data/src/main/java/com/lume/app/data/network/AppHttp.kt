@@ -185,7 +185,7 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
                 val text = runCatching { response.peekBody(16_384).string() }.getOrDefault("")
                 validate(response, text, uri, checkCloudflare)
             }
-            val body = response.body
+            val body = response.body ?: throw IOException("Response body is missing")
             if (body.contentLength() > maxBytes) throw IOException("Response exceeds $maxBytes bytes")
             body.byteStream().use { it.readCapped(maxBytes) }
         }
@@ -202,7 +202,7 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
     ): HttpResult = withContext(Dispatchers.IO) {
         val request = buildRequest(method, uri, source, headers, body, scopeHeadersToHost)
         awaitResponse(request).use { response ->
-            val text = response.body.string()
+            val text = response.body?.string().orEmpty()
             validate(response, text, uri, checkCloudflare)
             responseTap?.invoke(uri, text)
             HttpResult(response.code, text, response.request.url.toString())

@@ -74,7 +74,7 @@ class MyAnimeListTracker(
 
     private suspend fun storeTokens(request: Request): Boolean =
         http.okHttp.newCall(request).execute().use { response ->
-            val text = response.body.string()
+            val text = response.body?.string().orEmpty()
             lastTokenStatus = if (response.isSuccessful) 0 else response.code
             if (!response.isSuccessful) return@use false
             val obj = json.parseToJsonElement(text).jsonObject

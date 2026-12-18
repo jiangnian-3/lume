@@ -92,7 +92,7 @@ class SimilarTitlesRepository(
             .build()
         http.okHttp.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw Failed()
-            parseAniListSimilar(json, response.body.string())
+            parseAniListSimilar(json, response.body?.string().orEmpty())
         }
     }
 

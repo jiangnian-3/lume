@@ -51,7 +51,7 @@ class MangaUpdatesTracker(
         val request = Request.Builder().url("$API/account/login").put(body).build()
         http.okHttp.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@use false
-            val context = json.parseToJsonElement(response.body.string()).jsonObject["context"] as? JsonObject
+            val context = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject["context"] as? JsonObject
             val token = (context?.get("session_token") as? JsonPrimitive)?.contentOrNull ?: return@use false
             prefs.setTrackerValue(id, "session_token", token)
             true
@@ -89,7 +89,7 @@ class MangaUpdatesTracker(
         }.toString().toRequestBody(jsonType)
         return api(authorized = false, { url("$API/series/search").post(body) }) { response ->
             if (!response.isSuccessful) return@api emptyList()
-            val results = json.parseToJsonElement(response.body.string()).jsonObject["results"] as? JsonArray ?: return@api emptyList()
+            val results = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject["results"] as? JsonArray ?: return@api emptyList()
             results.mapNotNull { el ->
                 val record = (el as? JsonObject)?.get("record") as? JsonObject ?: return@mapNotNull null
                 val seriesId = (record["series_id"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
@@ -123,12 +123,12 @@ class MangaUpdatesTracker(
             when {
                 response.code == 404 -> JsonObject(emptyMap())
                 !response.isSuccessful -> null
-                else -> json.parseToJsonElement(response.body.string()).jsonObject
+                else -> json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
             }
         } ?: return null
         val rating = api(authorized = true, { url("$API/series/$remoteId/rating").get() }) { response ->
             if (!response.isSuccessful) return@api 0f
-            (json.parseToJsonElement(response.body.string()).jsonObject["rating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull() ?: 0f
+            (json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject["rating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull() ?: 0f
         } ?: 0f
         if (listed.isEmpty()) return TrackerEntry(score = rating)
         val listId = (listed["list_id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()

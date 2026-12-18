@@ -234,7 +234,7 @@ class AppUpdater(
         return runCatching {
             http.okHttp.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return null
-                val responseBody = response.body
+                val responseBody = response.body ?: return null
                 if (responseBody.contentLength() > maxBytes) return null
                 responseBody.byteStream().use { it.readCapped(maxBytes.toLong()) }
             }
@@ -252,7 +252,7 @@ class AppUpdater(
         http.okHttp.newCall(request).execute().use { response ->
             if (response.code == 404) return null
             if (!response.isSuccessful) throw IOException("GitHub: HTTP ${response.code}")
-            return json.parseToJsonElement(response.body.string())
+            return json.parseToJsonElement(response.body?.string().orEmpty())
         }
     }
 
@@ -266,7 +266,7 @@ class AppUpdater(
         val ctx = kotlin.coroutines.coroutineContext
         http.okHttp.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val body = response.body
+            val body = response.body ?: throw IOException("Response body is missing")
             val total = body.contentLength().takeIf { it > 0 } ?: release.apkSize.takeIf { it > 0 }
             var read = 0L
             var lastReported = -1

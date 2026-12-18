@@ -102,7 +102,7 @@ class ShikimoriTracker(
             .add("refresh_token", refresh)
             .build()
         return http.okHttp.newCall(tokenRequest(body)).execute().use { response ->
-            val text = response.body.string()
+            val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 // 400/401: the refresh token is gone too. Other errors may pass; keep the tokens.
                 if (response.code in 400..401) prefs.setShikimoriTokens(null, null)
@@ -124,7 +124,7 @@ class ShikimoriTracker(
         return authed(
             build = { t -> apiRequest("$API_URL/v2/user_rates?user_id=$userId&target_type=Manga&target_id=$remoteId", t) },
             read = { response ->
-                val text = response.body.string()
+                val text = response.body?.string().orEmpty()
                 if (!response.isSuccessful) error("HTTP ${response.code}")
                 json.parseToJsonElement(text).jsonArray.firstOrNull()?.jsonObject
             },
@@ -271,7 +271,7 @@ class ShikimoriTracker(
                 build = { t -> apiRequest(url, t, if (rateId != null) "PATCH" else "POST", payload) },
                 read = { response ->
                     if (!response.isSuccessful) {
-                        android.util.Log.w("Shikimori", "updateProgress failed ${response.code}: ${response.body.string()}")
+                        android.util.Log.w("Shikimori", "updateProgress failed ${response.code}: ${response.body?.string().orEmpty()}")
                     }
                     response.isSuccessful
                 },
