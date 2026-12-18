@@ -76,11 +76,11 @@ class JmComicEngine(
             SourceFilter.Select(
                 id = BROWSE_FILTER,
                 name = appString(R.string.source_section_ranking),
-                options = listOf("catalogue", "recommendations", "serialization", "ranking"),
+                options = listOf("catalogue", "recommendations", "latest", "ranking"),
                 labels = listOf(
                     appString(R.string.category_all),
                     appString(R.string.source_section_recommendations),
-                    appString(R.string.source_section_serializations),
+                    appString(R.string.filter_sort_latest),
                     appString(R.string.source_section_ranking),
                 ),
             ),
@@ -107,9 +107,9 @@ class JmComicEngine(
                 filters.choose(BROWSE_FILTER, "recommendations"),
             ),
             BrowseSection(
-                "serializations",
-                appString(R.string.source_section_serializations),
-                filters.choose(BROWSE_FILTER, "serialization"),
+                "latest-updates",
+                appString(R.string.filter_sort_latest),
+                filters.choose(BROWSE_FILTER, "latest"),
             ),
             BrowseSection(
                 "ranking-views",
@@ -136,9 +136,9 @@ class JmComicEngine(
         if (trimmedQuery.isEmpty()) {
             when (browse) {
                 "recommendations" -> return randomRecommendations(page)
-                "serialization" -> {
+                "latest" -> {
                     val query = SearchQuery.Builder().text("").page(page).orderBy(OrderBy.LATEST).build()
-                    return catalogPage(page, query) { client, _ -> client.getSerialization(page) }
+                    return catalogPage(page, query) { client, _ -> client.getLatest(page) }
                 }
             }
         }

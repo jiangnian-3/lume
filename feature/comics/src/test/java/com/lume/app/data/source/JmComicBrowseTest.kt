@@ -7,7 +7,7 @@ import org.junit.Test
 
 class JmComicBrowseTest {
     @Test
-    fun browseSectionsMapToSdkBackedRandomSeriesAndRankingFilters() {
+    fun browseSectionsMapToSdkBackedRandomLatestAndRankingFilters() {
         val source = JmComicEngine(
             SourceManifest(
                 id = "jmcomic-test",
@@ -19,11 +19,11 @@ class JmComicBrowseTest {
         try {
             val sections = source.browseSections()
             assertEquals(
-                listOf("recommendations", "serializations", "ranking-views", "ranking-images", "ranking-likes"),
+                listOf("recommendations", "latest-updates", "ranking-views", "ranking-images", "ranking-likes"),
                 sections.map { it.id },
             )
             assertEquals("recommendations", sections[0].filters.selected("jm_browse"))
-            assertEquals("serialization", sections[1].filters.selected("jm_browse"))
+            assertEquals("latest", sections[1].filters.selected("jm_browse"))
             assertEquals("ranking", sections[2].filters.selected("jm_browse"))
             assertEquals("views", sections[2].filters.sort("sort")?.selectedValue)
             assertEquals("images", sections[3].filters.sort("sort")?.selectedValue)
