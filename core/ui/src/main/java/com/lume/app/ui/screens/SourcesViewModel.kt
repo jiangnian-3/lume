@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lume.app.AppContainer
 import com.lume.app.R
+import com.lume.app.data.network.LineProbeResult
 import com.lume.app.data.server.ServerAuth
 import com.lume.app.data.server.ServerCredentials
 import com.lume.app.data.source.LibAuthToken
@@ -38,6 +39,57 @@ class SourcesViewModel(private val app: AppContainer) : ViewModel() {
 
     /** The last failure of each source in this session. */
     val problems: StateFlow<Map<String, com.lume.app.data.source.SourceProblem>> = app.sources.health.problems
+
+    var lineChooserSourceId by mutableStateOf<String?>(null)
+        private set
+    var lineProbeResults by mutableStateOf<Map<String, List<LineProbeResult>>>(emptyMap())
+        private set
+    var probingLines by mutableStateOf(false)
+        private set
+    private var lineProbeJob: kotlinx.coroutines.Job? = null
+    private var lineProbeGeneration = 0
+
+    fun openLineChooser(sourceId: String) {
+        lineProbeGeneration += 1
+        val generation = lineProbeGeneration
+        lineChooserSourceId = sourceId
+        lineProbeResults = emptyMap()
+        lineProbeJob?.cancel()
+        lineProbeJob = viewModelScope.launch {
+            probingLines = true
+            try {
+                val results = app.sources.probeAllSourceLines()
+                if (generation == lineProbeGeneration) lineProbeResults = results
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (generation == lineProbeGeneration) lineProbeResults = emptyMap()
+            } finally {
+                if (generation == lineProbeGeneration) probingLines = false
+            }
+        }
+    }
+
+    fun closeLineChooser() {
+        lineProbeGeneration += 1
+        lineProbeJob?.cancel()
+        lineProbeJob = null
+        lineChooserSourceId = null
+        probingLines = false
+    }
+
+    fun selectLine(sourceId: String, host: String) {
+        viewModelScope.launch {
+            try {
+                app.sources.selectSourceLine(sourceId, host)
+                lineChooserSourceId = sourceId
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _messages.send(error.message ?: app.app.getString(R.string.source_line_select_failed))
+            }
+        }
+    }
 
     var importUrl by mutableStateOf("")
     var busy by mutableStateOf(false)

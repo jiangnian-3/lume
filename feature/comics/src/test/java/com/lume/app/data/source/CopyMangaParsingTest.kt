@@ -1,7 +1,11 @@
 package com.lume.app.data.source
 
+import com.lume.app.data.network.AppHttp
+import com.lume.app.domain.SourceManifest
 import com.lume.app.domain.TitleSummary
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import okhttp3.CookieJar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -9,6 +13,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CopyMangaParsingTest {
+    @Test
+    fun catalogueSectionsMapToThePublicRecommendationAndCompletedRoutes() {
+        val sections = engine().browseSections()
+        assertEquals(10, sections.size)
+        assertEquals("recommendations", sections.first().id)
+        assertEquals(
+            CopyMangaParsing.CatalogueRoute("/api/v3/recs", listOf("pos" to "3200102")),
+            CopyMangaParsing.catalogueRoute(sections.first { it.id == "recommendations" }.filters),
+        )
+        assertEquals(
+            CopyMangaParsing.CatalogueRoute(
+                "/api/v3/comics",
+                listOf("ordering" to "-popular", "top" to "finish"),
+            ),
+            CopyMangaParsing.catalogueRoute(sections.first { it.id == "completed" }.filters),
+        )
+        assertEquals(
+            CopyMangaParsing.CatalogueRoute(
+                "/api/v3/ranks",
+                listOf("_update" to "true", "type" to "1", "audience_type" to "male", "date_type" to "day"),
+            ),
+            CopyMangaParsing.catalogueRoute(sections.first { it.id == "ranking-male-day" }.filters),
+        )
+    }
+
+    @Test
+    fun recommendationRowsMayWrapTheirComicAndStillUseTheNormalCoverParser() {
+        val results = Json.parseToJsonElement(
+            """{"list":[{"comic":{"path_word":"recommended-one","name":"推荐作品","cover":"https://images.example.test/recommended.webp"}}],"total":"1"}""",
+        )
+        val page = CopyMangaParsing.listing(results, page = 1, limit = 20, baseUrl = "https://www.mangacopy.com")
+
+        assertEquals(listOf("recommended-one"), page.items.map(TitleSummary::id))
+        assertEquals("https://images.example.test/recommended.webp", page.items.single().coverUrl)
+        assertEquals(false, page.hasNext)
+    }
+
     @Test
     fun largePageOffsetsDoNotOverflowInt() {
         assertEquals(42_949_672_920L, CopyMangaParsing.offsetForPage(Int.MAX_VALUE, 20))
@@ -123,6 +164,17 @@ class CopyMangaParsingTest {
         assertNotNull(failure)
         assertTrue(failure?.message.orEmpty().contains("403"))
     }
+
+    private fun engine(): CopyMangaEngine = CopyMangaEngine(
+        manifest = SourceManifest(
+            id = "copymanga-test",
+            name = "CopyManga test",
+            engine = "copymanga",
+            baseUrl = "https://www.mangacopy.com",
+            engineConfig = JsonObject(emptyMap()),
+        ),
+        http = AppHttp(CookieJar.NO_COOKIES),
+    )
 
     private fun fixture(name: String): String =
         javaClass.classLoader!!.getResource("fixtures/copymanga/$name")!!.readText()

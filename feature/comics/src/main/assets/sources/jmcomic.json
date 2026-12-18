@@ -8,5 +8,7 @@
   "mediaKind": "comics",
   "language": "zh",
   "nsfw": true,
-  "engineConfig": {}
+  "engineConfig": {
+    "lineHosts": "www.cdnutc.club,www.cdnutc.cc,www.cdngwc.net,www.cdngwc.club,www.cdnutc.me,www.cdnbtd.me"
+  }
 }

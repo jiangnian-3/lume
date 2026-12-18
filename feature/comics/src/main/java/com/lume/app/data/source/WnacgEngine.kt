@@ -1,6 +1,9 @@
 package com.lume.app.data.source
 
+import com.lume.app.R
+import com.lume.app.data.locale.appString
 import com.lume.app.data.network.AppHttp
+import com.lume.app.domain.BrowseSection
 import com.lume.app.domain.Chapter
 import com.lume.app.domain.ComicPage
 import com.lume.app.domain.ComicSource
@@ -9,10 +12,13 @@ import com.lume.app.domain.HomeFeed
 import com.lume.app.domain.PagedResult
 import com.lume.app.domain.SourceFetchException
 import com.lume.app.domain.SourceLinks
+import com.lume.app.domain.SourceFilter
 import com.lume.app.domain.SourceManifest
 import com.lume.app.domain.TitleDetails
 import com.lume.app.domain.TitleSummary
+import com.lume.app.domain.choose
 import com.lume.app.util.urlEncode
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import java.net.URI
@@ -40,23 +46,98 @@ class WnacgEngine(
     override suspend fun getLatest(page: Int): PagedResult<TitleSummary> = listPage(page)
 
     override suspend fun search(query: String, page: Int, filters: FilterList): PagedResult<TitleSummary> =
-        listPage(page, query.trim())
+        listPage(page, query.trim(), filters = filters)
 
-    private suspend fun listPage(page: Int, query: String = "", popular: Boolean = false): PagedResult<TitleSummary> {
+    override fun getFilters(): FilterList = FilterList(
+        listOf(
+            SourceFilter.Select(
+                id = "sort",
+                name = appString(R.string.filter_sort),
+                options = listOf("create_time_DESC", "heat_day_DESC", "heat_week_DESC", "heat_month_DESC", "heat_year_DESC"),
+                labels = listOf(
+                    appString(R.string.filter_sort_latest),
+                    "${appString(R.string.filter_sort_popular)} · day",
+                    "${appString(R.string.filter_sort_popular)} · week",
+                    "${appString(R.string.filter_sort_popular)} · month",
+                    "${appString(R.string.filter_sort_popular)} · year",
+                ),
+            ),
+            SourceFilter.Select(
+                id = "ranking",
+                name = appString(R.string.section_trending),
+                options = listOf("", "week", "day", "month", "year"),
+                labels = listOf(appString(R.string.category_all), "本周", "今日", "本月", "今年"),
+            ),
+            SourceFilter.Select(
+                id = "category",
+                name = appString(R.string.filter_genres),
+                options = listOf("", "5", "1", "12", "16", "2", "3", "6", "9", "13", "17", "7", "10", "14", "18", "22", "23", "24", "37", "0"),
+                labels = listOf(
+                    appString(R.string.category_all), "同人志", "同人志 · 汉化", "同人志 · 日语", "同人志 · English",
+                    "CG书籍", "写真与Cosplay", "单行本", "单行本 · 汉化", "单行本 · 日语", "单行本 · English",
+                    "杂志与短篇", "杂志与短篇 · 汉语", "杂志与短篇 · 日语", "杂志与短篇 · English",
+                    "3D与漫画", "3D与漫画 · 汉语", "3D与漫画 · 其他", "AI图集", "未分类相册",
+                ),
+            ),
+        ),
+    )
+
+    override fun browseSections(): List<BrowseSection> {
+        val filters = getFilters()
+        val rankings = listOf(
+            BrowseSection("ranking-day", "今日排行", filters.choose("ranking", "day")),
+            BrowseSection("ranking-month", "本月排行", filters.choose("ranking", "month")),
+            BrowseSection("ranking-year", "年度排行", filters.choose("ranking", "year")),
+        )
+        val categories = listOf(
+            "5" to "同人志",
+            "3" to "写真与Cosplay",
+            "6" to "单行本",
+            "7" to "杂志与短篇",
+            "22" to "3D与漫画",
+            "37" to "AI图集",
+        ).map { (id, name) -> BrowseSection("category-$id", name, filters.choose("category", id)) }
+        return rankings + categories
+    }
+
+    private suspend fun listPage(
+        page: Int,
+        query: String = "",
+        popular: Boolean = false,
+        filters: FilterList = getFilters(),
+    ): PagedResult<TitleSummary> {
         val safePage = page.coerceAtLeast(1)
-        val url = when {
-            query.isNotBlank() -> "$base/search/index.php?q=${urlEncode(query)}&syn=yes&f=_all&s=create_time_DESC&p=$safePage"
-            else -> WnacgParsing.listingUrl(base, safePage, popular)
+        val url = if (query.isNotBlank()) {
+            WnacgParsing.searchUrl(base, safePage, query, filters.selected("sort") ?: "create_time_DESC")
+        } else {
+            WnacgParsing.catalogueUrl(
+                base,
+                safePage,
+                popular = popular,
+                category = filters.selected("category"),
+                ranking = filters.selected("ranking"),
+            ).toString()
         }
-        val referer = "$base/"
-        val response = http.get(URI(url), source = manifest, headers = mapOf("Referer" to referer))
+        val response = http.get(URI(url), source = manifest, headers = mapOf("Referer" to "$base/"))
         return WnacgParsing.listing(response.body, response.finalUrl, safePage)
     }
 
     override suspend fun getTitle(id: String): TitleDetails {
-        val aid = galleryId(id) ?: throw SourceFetchException("WNACG: invalid gallery id")
-        val url = resolveUrl(base, "/photos-index-aid-$aid.html")
-        val response = http.get(url, source = manifest, headers = mapOf("Referer" to "$base/"))
+        val url = WnacgParsing.detailUrl(base, id)
+            ?: throw SourceFetchException("WNACG: invalid gallery id")
+        val response = withTimeoutOrNull(DETAIL_REQUEST_TIMEOUT_MS) {
+            http.get(
+                url,
+                source = manifest,
+                headers = mapOf("Referer" to "$base/"),
+                scopeHeadersToHost = true,
+                retryTransient = false,
+            )
+        } ?: throw SourceFetchException("WNACG: detail request timed out after ${DETAIL_REQUEST_TIMEOUT_MS / 1_000L}s")
+        if (!WnacgParsing.sameSiteOrigin(url.toString(), response.finalUrl)) {
+            throw SourceFetchException("WNACG: detail request redirected outside the configured origin")
+        }
+        val aid = WnacgParsing.galleryId(id) ?: throw SourceFetchException("WNACG: invalid gallery id")
         return WnacgParsing.details(response.body, aid, response.finalUrl)
     }
 
@@ -97,15 +178,54 @@ class WnacgEngine(
 
     private companion object {
         const val REQUESTS_PER_SECOND = 0.5
+        const val DETAIL_REQUEST_TIMEOUT_MS = 20_000L
     }
 }
 
 /** Pure parsing functions backed by saved pages; no site scripts are evaluated. */
 internal object WnacgParsing {
-    fun listingUrl(baseUrl: String, page: Int, popular: Boolean): String {
+    fun listingUrl(baseUrl: String, page: Int, popular: Boolean): String =
+        catalogueUrl(baseUrl, page, popular = popular, category = null, ranking = null).toString()
+
+    fun catalogueUrl(
+        baseUrl: String,
+        page: Int,
+        popular: Boolean = false,
+        category: String? = null,
+        ranking: String? = null,
+    ): URI {
         val safePage = page.coerceAtLeast(1)
-        val suffix = if (popular) "albums-favorite_ranking-page-$safePage-type-week.html" else "albums-index-page-$safePage.html"
-        return "${baseUrl.trimEnd('/')}/$suffix"
+        val safeCategory = category?.takeIf { it.matches(Regex("\\d+")) }
+        val safeRanking = ranking?.takeIf { it in RANKING_PERIODS }
+        val path = when {
+            safeCategory != null -> "/albums-index-page-$safePage-cate-$safeCategory.html"
+            safeRanking != null -> "/albums-favorite_ranking-page-$safePage-type-$safeRanking.html"
+            popular -> "/albums-favorite_ranking-page-$safePage-type-week.html"
+            else -> "/albums-index-page-$safePage.html"
+        }
+        return resolveUrl(baseUrl, path)
+    }
+
+    fun searchUrl(baseUrl: String, page: Int, query: String, sort: String): String {
+        val safePage = page.coerceAtLeast(1)
+        val safeSort = sort.takeIf { it in SEARCH_SORTS } ?: SEARCH_SORTS.first()
+        return "${baseUrl.trimEnd('/')}/search/index.php?s=${urlEncode(safeSort)}&q=${urlEncode(query.trim())}&p=$safePage"
+    }
+
+    fun detailUrl(baseUrl: String, idOrUrl: String): URI? {
+        val aid = galleryId(idOrUrl) ?: return null
+        return resolveUrl(baseUrl, "/photos-index-aid-$aid.html")
+    }
+
+    fun sameSiteOrigin(expectedUrl: String, actualUrl: String): Boolean {
+        val expected = runCatching { URI(expectedUrl) }.getOrNull() ?: return false
+        val actual = runCatching { URI(actualUrl) }.getOrNull() ?: return false
+        val expectedHost = expected.host?.lowercase() ?: return false
+        val actualHost = actual.host?.lowercase() ?: return false
+        fun port(uri: URI) = uri.port.takeIf { it >= 0 } ?: if (uri.scheme.equals("https", true)) 443 else 80
+        val canonicalWnacgPair = setOf("wnacg.com", "www.wnacg.com")
+        val hostsMatch = expectedHost == actualHost || (expectedHost in canonicalWnacgPair && actualHost in canonicalWnacgPair)
+        return expected.scheme.equals(actual.scheme, ignoreCase = true) && hostsMatch && port(expected) == port(actual)
     }
 
     private val aidPattern = Regex("""photos-(?:index|slide|list|gallery)(?:-page-\d+)?-aid-(\d+)(?:-sid-\d+)?(?:-page-\d+)?\.html|(?:^|/)gallery/(\d+)(?:$|/)""", RegexOption.IGNORE_CASE)
@@ -284,4 +404,6 @@ internal object WnacgParsing {
     private const val PAGE_SIZE = 20
     private const val MAX_URL_LENGTH = 8_192
     private const val PROMOTIONAL_IMAGE_PATH = "/themes/weitu/images/bg/shoucang.jpg"
+    private val RANKING_PERIODS = setOf("week", "day", "month", "year")
+    private val SEARCH_SORTS = setOf("create_time_DESC", "heat_day_DESC", "heat_week_DESC", "heat_month_DESC", "heat_year_DESC")
 }

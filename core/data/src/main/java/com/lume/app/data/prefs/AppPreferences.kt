@@ -39,6 +39,7 @@ class AppPreferences(
         // The Comics key is the one used before reading modes, so nothing is lost on update.
         if (kind == com.lume.app.domain.MediaKind.Comics) "active_source_id" else "active_source_id_${kind.id}",
     )
+    private fun sourceLineKey(sourceId: String) = stringPreferencesKey("source_line:$sourceId")
     private val activeModeKey = stringPreferencesKey("active_mode")
     private val libraryIntervalKey = intPreferencesKey("library_update_interval_hours")
     private val libraryWifiOnlyKey = booleanPreferencesKey("library_update_wifi_only")
@@ -432,6 +433,15 @@ class AppPreferences(
 
     suspend fun setActiveSourceId(id: String, kind: com.lume.app.domain.MediaKind = com.lume.app.domain.MediaKind.Comics) =
         put(activeSourceKey(kind), id)
+
+    /** Last known working line per source, chosen by a bounded line probe. */
+    fun sourceLine(sourceId: String): String? = current.value[sourceLineKey(sourceId)]
+
+    suspend fun setSourceLine(sourceId: String, line: String) {
+        require(sourceId.matches(Regex("[A-Za-z0-9_-]{1,64}")))
+        require(line.matches(Regex("[A-Za-z0-9.-]{1,253}")))
+        put(sourceLineKey(sourceId), line)
+    }
 
     suspend fun setLibraryUpdatesEnabled(value: Boolean) = put(libraryUpdatesKey, value)
 

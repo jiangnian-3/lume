@@ -6,6 +6,7 @@ import com.lume.app.data.db.LibraryDao
 import com.lume.app.data.db.SourcePackEntity
 import com.lume.app.data.network.AppHttp
 import com.lume.app.data.network.ImageReferers
+import com.lume.app.data.network.LineProbeResult
 import com.lume.app.data.prefs.AppPreferences
 import com.lume.app.data.server.ServerAuth
 import com.lume.app.data.server.ServerCredentialStore
@@ -34,6 +35,11 @@ import com.lume.app.domain.TitleSummary
 import com.lume.app.domain.SourceManifest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +47,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import java.net.URI
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class SourceRegistry(
     private val context: Context,
@@ -166,6 +173,50 @@ class SourceRegistry(
 
     fun sourceById(id: String): CatalogSource? =
         _sources.value.firstOrNull { it.manifest.id == id }
+
+    /**
+     * Probe every bundled/installed source line without source credentials or site headers, then
+     * persist the fastest responding signed line for each source. Only the configured host and
+     * its signed fallback hosts are candidates; arbitrary domains are never tried.
+     */
+    suspend fun probeAllSourceLines(): Map<String, List<LineProbeResult>> = coroutineScope {
+        val linesBySource = _sources.value.mapNotNull { source ->
+            val base = baseManifests[source.manifest.id] ?: source.manifest
+            val effective = base.withSettings(prefs.sourceSettings.value[base.id]).withHosts(hostEntry(base))
+            val candidates = candidateLineHosts(effective)
+            if (candidates.isEmpty()) null else source.manifest.id to candidates
+        }.toMap()
+        val hosts = linesBySource.values.flatten().distinct()
+        val gate = Semaphore(MAX_PARALLEL_LINE_PROBES)
+        val probes = hosts.map { host ->
+            async(Dispatchers.IO) { gate.withPermit { host to http.probeHttpsLine(host, LINE_PROBE_TIMEOUT_MS) } }
+        }.awaitAll().toMap()
+        val results = linesBySource.mapValues { (_, hostsForSource) -> hostsForSource.mapNotNull(probes::get) }
+        for ((sourceId, sourceProbes) in results) {
+            val candidates = linesBySource[sourceId].orEmpty()
+            val saved = prefs.sourceLine(sourceId)?.lowercase()
+            // Keep a still-responsive user's explicit choice; otherwise choose the fastest
+            // reachable line. This recovers from a saved route that has stopped responding.
+            if (saved != null && sourceProbes.any { it.host == saved && it.reachable }) continue
+            val best = sourceProbes.filter(LineProbeResult::reachable)
+                .minWithOrNull(compareBy<LineProbeResult> { it.elapsedMillis ?: Long.MAX_VALUE }.thenBy { it.host })
+                ?: continue
+            selectSourceLine(sourceId, best.host)
+        }
+        results
+    }
+
+    /** Choose a tested line for one source; the selected host is only accepted from its signed list. */
+    suspend fun selectSourceLine(sourceId: String, host: String) {
+        val base = baseManifests[sourceId] ?: error("Unknown source")
+        val effective = base.withSettings(prefs.sourceSettings.value[sourceId]).withHosts(hostEntry(base))
+        val candidates = candidateLineHosts(effective)
+        val normalized = host.lowercase()
+        require(normalized in candidates) { "That line is not configured for this source" }
+        if (prefs.sourceLine(sourceId) == normalized) return
+        prefs.setSourceLine(sourceId, normalized)
+        rebuildSource(base)
+    }
 
     /** Fetches an image through its native source client when a platform does not expose a plain image URL. */
     suspend fun fetchSourceImage(request: NativeSourceImageRequest): ByteArray {
@@ -325,6 +376,62 @@ class SourceRegistry(
         rebuildSource(base)
     }
 
+    private fun candidateLineHosts(manifest: SourceManifest): List<String> {
+        val configured = if (manifest.id in bundledIds) {
+            manifest.configString("lineHosts").orEmpty().split(',')
+                .map(String::trim)
+                .filter(::isPublicLineHost)
+                .distinct()
+        } else {
+            emptyList()
+        }
+        if (configured.isNotEmpty()) return configured.take(MAX_LINE_CANDIDATES)
+        val target = manifest.configString("apiBase") ?: manifest.baseUrl
+        val primary = runCatching { URI(target).host?.lowercase() }.getOrNull()
+            ?.takeIf(::isPublicLineHost) ?: return emptyList()
+        return (listOf(primary) + http.hostFallback.alternativesFor(primary))
+            .filter(::isPublicLineHost)
+            .distinct()
+            .take(MAX_LINE_CANDIDATES)
+    }
+
+    private fun isPublicLineHost(host: String): Boolean {
+        val normalized = host.lowercase()
+        return com.lume.app.domain.HostOverrides.acceptableHost(normalized) &&
+            normalized != "localhost" && !normalized.endsWith(".localhost") &&
+            !normalized.endsWith(".local") && !normalized.endsWith(".internal") &&
+            normalized.split('.').any { it.toIntOrNull() == null }
+    }
+
+    private fun applySelectedLine(manifest: SourceManifest): SourceManifest {
+        val selected = prefs.sourceLine(manifest.id)?.lowercase() ?: return manifest
+        val candidates = candidateLineHosts(manifest)
+        if (selected !in candidates) return manifest
+
+        // JM's site URL is separate from its SDK-managed API domains, so communicate the selected
+        // API line through the JM engine config. Other sources must have their actual request URL
+        // rewritten; storing a lineHost field alone would silently leave them on the old host.
+        if (manifest.engine == SourceEngines.JMCOMIC) {
+            val config = manifest.engineConfig.toMutableMap()
+            config["lineHost"] = kotlinx.serialization.json.JsonPrimitive(selected)
+            return manifest.copy(engineConfig = kotlinx.serialization.json.JsonObject(config))
+        }
+
+        val apiBase = manifest.configString("apiBase")
+        val target = apiBase ?: manifest.baseUrl
+        val targetUrl = target.toHttpUrlOrNull() ?: return manifest
+        val currentHost = targetUrl.host.lowercase()
+        if (selected == currentHost) return manifest
+        val replaced = targetUrl.newBuilder().host(selected).build().toString()
+        return if (apiBase != null) {
+            val config = manifest.engineConfig.toMutableMap()
+            config["apiBase"] = kotlinx.serialization.json.JsonPrimitive(replaced)
+            manifest.copy(engineConfig = kotlinx.serialization.json.JsonObject(config))
+        } else {
+            manifest.copy(baseUrl = replaced)
+        }
+    }
+
     private fun rebuildSource(base: SourceManifest) {
         val next = _sources.value.toMutableList()
         upsert(next, createEngine(base))
@@ -401,7 +508,7 @@ class SourceRegistry(
         settings: Map<String, String>? = prefs.sourceSettings.value[base.id],
     ): CatalogSource {
         baseManifests[base.id] = base
-        val manifest = base.withSettings(settings).withHosts(hostEntry(base))
+        val manifest = applySelectedLine(base.withSettings(settings).withHosts(hostEntry(base)))
         referers?.register(manifest)
         // engineConfig.rateLimit = requests/second for the API host (or the site when no apiBase).
         // The Lib sites share one API that refuses bursts, so they get a limit even without one.
@@ -526,6 +633,9 @@ internal fun isValidPackId(id: String): Boolean = id.length in 1..64 && id.all {
 
 /** Requests per second to the shared MangaLib-family API: one every half second. */
 internal const val LIB_API_RATE_LIMIT = 2.0
+private const val MAX_LINE_CANDIDATES = 6
+private const val MAX_PARALLEL_LINE_PROBES = 3
+private const val LINE_PROBE_TIMEOUT_MS = 3_000L
 
 /**
  * Comics chapters get the app language's "Ch. N" for Russian labels. A book's own headings

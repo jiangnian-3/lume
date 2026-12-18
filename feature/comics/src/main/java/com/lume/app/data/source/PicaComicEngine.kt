@@ -3,11 +3,13 @@ package com.lume.app.data.source
 import com.lume.app.R
 import com.lume.app.data.locale.appString
 import com.lume.app.data.server.ServerCredentials
+import com.lume.app.domain.BrowseSection
 import com.lume.app.domain.Chapter
 import com.lume.app.domain.ComicPage
 import com.lume.app.domain.ComicSource
 import com.lume.app.domain.FilterList
 import com.lume.app.domain.PagedResult
+import com.lume.app.domain.SourceFilter
 import com.lume.app.domain.SourceFetchException
 import com.lume.app.domain.SourceLoginRequiredException
 import com.lume.app.domain.SourceManifest
@@ -15,8 +17,10 @@ import com.lume.app.domain.TitleDetails
 import com.lume.app.domain.TitleSummary
 import io.github.jukomu.picacomic.api.client.IPicaClient
 import io.github.jukomu.picacomic.api.enums.OrderBy
+import io.github.jukomu.picacomic.api.enums.TimeOption
 import io.github.jukomu.picacomic.api.exception.PicaApiException
 import io.github.jukomu.picacomic.api.model.PicaAlbum
+import io.github.jukomu.picacomic.api.model.PicaContentPage
 import io.github.jukomu.picacomic.api.model.PicaImage
 import io.github.jukomu.picacomic.api.model.PicaPhoto
 import io.github.jukomu.picacomic.api.model.SearchQuery
@@ -59,12 +63,42 @@ class PicaComicEngine(
         order = OrderBy.MOST_LIKED,
     ) { pica, query -> pica.getCategories(query) }
 
-    override suspend fun search(query: String, page: Int, filters: FilterList): PagedResult<TitleSummary> = catalogPage(
-        page = page,
-        keyword = query.trim().takeIf(String::isNotEmpty),
-        order = OrderBy.LATEST,
-    ) { pica, search ->
-        if (search.keyword.isNullOrBlank()) pica.getCategories(search) else pica.search(search)
+    override suspend fun search(query: String, page: Int, filters: FilterList): PagedResult<TitleSummary> {
+        val keyword = query.trim().takeIf(String::isNotEmpty)
+        if (keyword == null) {
+            when (val operation = PicaComicBrowseMapping.operationFor(filters)) {
+                is PicaBrowseOperation.Leaderboard -> {
+                    requirePage(page)
+                    return browsePage("leaderboard", page) { it.getLeaderboard(operation.timeOption) }
+                }
+                PicaBrowseOperation.RandomAlbums -> {
+                    requirePage(page)
+                    return browsePage("random recommendations", page) { it.getRandomAlbums() }
+                }
+                null -> Unit
+            }
+        }
+        return catalogPage(
+            page = page,
+            keyword = keyword,
+            order = OrderBy.LATEST,
+        ) { pica, search ->
+            if (search.keyword.isNullOrBlank()) pica.getCategories(search) else pica.search(search)
+        }
+    }
+
+    override fun browseSections(): List<BrowseSection> = PicaComicBrowseMapping.sections()
+
+    private suspend fun browsePage(
+        operation: String,
+        requestedPage: Int,
+        fetch: (IPicaClient) -> PicaContentPage,
+    ): PagedResult<TitleSummary> = withContext(Dispatchers.IO) {
+        if (requestedPage > 1) return@withContext PagedResult(emptyList(), requestedPage, hasNext = false)
+        val result = request(operation, fetch)
+        val albums = result.docs.orEmpty()
+        rememberCovers(albums)
+        PicaComicMapping.singlePage(requestedPage, result, albums.map(::summary))
     }
 
     private suspend fun catalogPage(
@@ -306,7 +340,60 @@ class PicaComicEngine(
     }
 }
 
+internal sealed class PicaBrowseOperation {
+    data class Leaderboard(val timeOption: TimeOption) : PicaBrowseOperation()
+    object RandomAlbums : PicaBrowseOperation()
+}
+
+/** Maps section-chip filters to the pageless browse operations in PicaComic-Api-Java. */
+internal object PicaComicBrowseMapping {
+    const val FILTER_ID = "pica-browse-section"
+    const val LEADERBOARD_DAY1_ID = "leaderboard-day1"
+    const val LEADERBOARD_DAY7_ID = "leaderboard-day7"
+    const val LEADERBOARD_DAY30_ID = "leaderboard-day30"
+    const val RANDOM_ALBUMS_ID = "random-albums"
+
+    private data class Definition(
+        val id: String,
+        val titleRes: Int,
+        val operation: PicaBrowseOperation,
+    )
+
+    private val definitions = listOf(
+        Definition(LEADERBOARD_DAY1_ID, R.string.source_ranking_day, PicaBrowseOperation.Leaderboard(TimeOption.DAY1)),
+        Definition(LEADERBOARD_DAY7_ID, R.string.source_ranking_week, PicaBrowseOperation.Leaderboard(TimeOption.DAY7)),
+        Definition(LEADERBOARD_DAY30_ID, R.string.source_ranking_month, PicaBrowseOperation.Leaderboard(TimeOption.DAY30)),
+        Definition(RANDOM_ALBUMS_ID, R.string.source_section_recommendations, PicaBrowseOperation.RandomAlbums),
+    )
+
+    fun sections(): List<BrowseSection> = definitions.map { definition ->
+        BrowseSection(
+            id = definition.id,
+            name = when (definition.operation) {
+                is PicaBrowseOperation.Leaderboard ->
+                    "${appString(R.string.source_section_ranking)} · ${appString(definition.titleRes)}"
+                PicaBrowseOperation.RandomAlbums -> appString(definition.titleRes)
+            },
+            filters = FilterList(listOf(SourceFilter.Text(FILTER_ID, "", definition.id))),
+        )
+    }
+
+    fun operationFor(sectionId: String): PicaBrowseOperation? =
+        definitions.firstOrNull { it.id == sectionId }?.operation
+
+    fun operationFor(filters: FilterList): PicaBrowseOperation? =
+        filters.text(FILTER_ID)?.let(::operationFor)
+}
+
 internal object PicaComicMapping {
+    /** Pica's leaderboard/random methods do not accept a page; never advertise an unrequestable next page. */
+    fun <T> singlePage(requestedPage: Int, result: PicaContentPage, items: List<T>): PagedResult<T> =
+        if (requestedPage > 1) {
+            PagedResult(items = emptyList(), page = requestedPage, hasNext = false)
+        } else {
+            PagedResult(items = items, page = result.page, hasNext = false)
+        }
+
     fun chapters(engine: String, albumId: String, photos: List<PicaPhoto>): List<Chapter> =
         photos.sortedBy(PicaPhoto::getOrder).map { photo ->
             Chapter(

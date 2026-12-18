@@ -56,7 +56,45 @@ internal class HostScopedHeadersInterceptor : Interceptor {
  *   (OkHttp's Android artifact cannot parse domain cookies off-device).
  */
 class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
+    /** Performs an unauthenticated, redirect-free HTTPS probe for a source line. */
+    suspend fun probeHttpsLine(host: String, timeoutMillis: Long = 3_000): LineProbeResult {
+        val normalized = host.trim().lowercase()
+        if (!com.lume.app.domain.HostOverrides.acceptableHost(normalized) || timeoutMillis !in 250..10_000) {
+            return LineProbeResult(normalized, reachable = false, statusCode = null, elapsedMillis = null, failure = "invalid line")
+        }
+        val started = System.nanoTime()
+        return try {
+            lineProbeClient.newBuilder()
+                .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+                .build()
+                .newCall(Request.Builder().url("https://$normalized/").get().build())
+                .await().use { response ->
+                val elapsed = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(0L)
+                LineProbeResult(
+                    host = normalized,
+                    reachable = response.code in 200..499 && response.code != 429,
+                    statusCode = response.code,
+                    elapsedMillis = elapsed,
+                    failure = null,
+                )
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: IOException) {
+            LineProbeResult(
+                host = normalized,
+                reachable = false,
+                statusCode = null,
+                elapsedMillis = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(0L),
+                failure = failure.javaClass.simpleName,
+            )
+        }
+    }
+
     private val rateLimiter = HostRateLimitInterceptor()
+
 
     /** System DNS or DNS over HTTPS (Settings → Network). */
     val dns = SwitchableDns()
@@ -134,13 +172,20 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
         bumpNetworkEpoch()
     }
 
+    /**
+     * Set [followRedirects] to false when the request must remain on its configured origin;
+     * redirect responses are then returned to normal HTTP validation instead of followed.
+     * Set [retryTransient] to false for a single network attempt.
+     */
     suspend fun get(
         uri: URI,
         source: SourceManifest? = null,
         headers: Map<String, String> = emptyMap(),
         checkCloudflare: Boolean = true,
         scopeHeadersToHost: Boolean = false,
-    ): HttpResult = execute("GET", uri, source, headers, null, checkCloudflare, scopeHeadersToHost)
+        followRedirects: Boolean = true,
+        retryTransient: Boolean = true,
+    ): HttpResult = execute("GET", uri, source, headers, null, checkCloudflare, scopeHeadersToHost, followRedirects, retryTransient)
 
     suspend fun postForm(
         uri: URI,
@@ -199,9 +244,11 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
         body: RequestBody?,
         checkCloudflare: Boolean,
         scopeHeadersToHost: Boolean,
+        followRedirects: Boolean = true,
+        retryTransient: Boolean = true,
     ): HttpResult = withContext(Dispatchers.IO) {
         val request = buildRequest(method, uri, source, headers, body, scopeHeadersToHost)
-        awaitResponse(request).use { response ->
+        awaitResponse(request, followRedirects, retryTransient).use { response ->
             val text = response.body?.string().orEmpty()
             validate(response, text, uri, checkCloudflare)
             responseTap?.invoke(uri, text)
@@ -210,9 +257,18 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
     }
 
     /** Runs [request]; a network failure of a server the user added gets a message in the app's language. */
-    private suspend fun awaitResponse(request: Request): Response =
+    private suspend fun awaitResponse(
+        request: Request,
+        followRedirects: Boolean = true,
+        retryTransient: Boolean = true,
+    ): Response =
         try {
-            client.newCall(request).await()
+            val requestClient = if (followRedirects && retryTransient) client else client.newBuilder().apply {
+                this.followRedirects(followRedirects)
+                this.followSslRedirects(followRedirects)
+                if (!retryTransient) interceptors().removeAll { it is RetryInterceptor }
+            }.build()
+            requestClient.newCall(request).await()
         } catch (e: IOException) {
             throw serverFailure(request.url, e) ?: e
         }
@@ -287,6 +343,17 @@ class AppHttp(private val cookieJar: CookieJar = WebViewCookieJar()) {
 
         /** For APIs that challenge browser User-Agents (see [AppUserAgentInterceptor]). */
         val APP_UA = "Lume/${com.lume.app.BuildConfig.VERSION_NAME}"
+
+        /** Kept separate from the app's authenticated client: no cookies, headers or redirects. */
+        private val lineProbeClient = OkHttpClient.Builder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .callTimeout(3, TimeUnit.SECONDS)
+            .build()
     }
 }
 

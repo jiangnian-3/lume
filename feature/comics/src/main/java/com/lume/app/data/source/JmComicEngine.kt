@@ -1,14 +1,19 @@
 package com.lume.app.data.source
 
+import com.lume.app.R
+import com.lume.app.data.locale.appString
+import com.lume.app.domain.BrowseSection
 import com.lume.app.domain.Chapter
 import com.lume.app.domain.ComicPage
 import com.lume.app.domain.ComicSource
 import com.lume.app.domain.FilterList
 import com.lume.app.domain.PagedResult
 import com.lume.app.domain.SourceFetchException
+import com.lume.app.domain.SourceFilter
 import com.lume.app.domain.SourceManifest
 import com.lume.app.domain.TitleDetails
 import com.lume.app.domain.TitleSummary
+import com.lume.app.domain.choose
 import io.github.jukomu.jmcomic.api.client.JmClient
 import io.github.jukomu.jmcomic.api.enums.OrderBy
 import io.github.jukomu.jmcomic.api.model.JmAlbumMeta
@@ -16,7 +21,9 @@ import io.github.jukomu.jmcomic.api.model.JmImage
 import io.github.jukomu.jmcomic.api.model.JmPhotoMeta
 import io.github.jukomu.jmcomic.api.model.SearchQuery
 import io.github.jukomu.jmcomic.core.JmComic
+import io.github.jukomu.jmcomic.core.client.AbstractJmClient
 import io.github.jukomu.jmcomic.core.config.JmConfiguration
+import io.github.jukomu.jmcomic.core.constant.JmConstants
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,17 +71,94 @@ class JmComicEngine(
             .build(),
     ) { client, query -> client.getCategories(query) }
 
+    override fun getFilters(): FilterList = FilterList(
+        listOf(
+            SourceFilter.Select(
+                id = BROWSE_FILTER,
+                name = appString(R.string.source_section_ranking),
+                options = listOf("catalogue", "recommendations", "serialization", "ranking"),
+                labels = listOf(
+                    appString(R.string.category_all),
+                    appString(R.string.source_section_recommendations),
+                    appString(R.string.source_section_serializations),
+                    appString(R.string.source_section_ranking),
+                ),
+            ),
+            SourceFilter.Sort(
+                id = "sort",
+                name = appString(R.string.filter_sort),
+                options = listOf("latest", "views", "images", "likes"),
+                labels = listOf(
+                    appString(R.string.filter_sort_latest),
+                    appString(R.string.filter_sort_views),
+                    appString(R.string.filter_sort_pages),
+                    appString(R.string.filter_sort_favorites),
+                ),
+            ),
+        ),
+    )
+
+    override fun browseSections(): List<BrowseSection> {
+        val filters = getFilters()
+        return listOf(
+            BrowseSection(
+                "recommendations",
+                appString(R.string.source_section_recommendations),
+                filters.choose(BROWSE_FILTER, "recommendations"),
+            ),
+            BrowseSection(
+                "serializations",
+                appString(R.string.source_section_serializations),
+                filters.choose(BROWSE_FILTER, "serialization"),
+            ),
+            BrowseSection(
+                "ranking-views",
+                "${appString(R.string.source_section_ranking)} · ${appString(R.string.filter_sort_views)}",
+                filters.choose(BROWSE_FILTER, "ranking").choose("sort", "views"),
+            ),
+            BrowseSection(
+                "ranking-images",
+                "${appString(R.string.source_section_ranking)} · ${appString(R.string.filter_sort_pages)}",
+                filters.choose(BROWSE_FILTER, "ranking").choose("sort", "images"),
+            ),
+            BrowseSection(
+                "ranking-likes",
+                "${appString(R.string.source_section_ranking)} · ${appString(R.string.filter_sort_favorites)}",
+                filters.choose(BROWSE_FILTER, "ranking").choose("sort", "likes"),
+            ),
+        )
+    }
+
     override suspend fun search(query: String, page: Int, filters: FilterList): PagedResult<TitleSummary> {
         requirePage(page)
-        val sort = filters.selected("sort")?.let(::sortOrder) ?: OrderBy.LATEST
-        return catalogPage(
-            page = page,
-            query = SearchQuery.Builder()
-                .text(query.trim())
-                .page(page)
-                .orderBy(sort)
-                .build(),
-        ) { client, query -> client.search(query) }
+        val trimmedQuery = query.trim()
+        val browse = filters.selected(BROWSE_FILTER) ?: "catalogue"
+        if (trimmedQuery.isEmpty()) {
+            when (browse) {
+                "recommendations" -> return randomRecommendations(page)
+                "serialization" -> {
+                    val query = SearchQuery.Builder().text("").page(page).orderBy(OrderBy.LATEST).build()
+                    return catalogPage(page, query) { client, _ -> client.getSerialization(page) }
+                }
+            }
+        }
+        val sort = filters.sort("sort")?.selectedValue?.let(::sortOrder) ?: OrderBy.LATEST
+        val search = SearchQuery.Builder()
+            .text(trimmedQuery)
+            .page(page)
+            .orderBy(sort)
+            .build()
+        return catalogPage(page, search) { client, query ->
+            if (trimmedQuery.isEmpty()) client.getCategories(query) else client.search(query)
+        }
+    }
+
+    private suspend fun randomRecommendations(page: Int): PagedResult<TitleSummary> = withContext(Dispatchers.IO) {
+        requirePage(page)
+        if (page > 1) return@withContext PagedResult(emptyList(), page, hasNext = false)
+        val items = safe("random recommendations") { api().getRandomRecommend() }
+        rememberCovers(items)
+        PagedResult(items.map(::summary), page = 1, hasNext = false)
     }
 
     private suspend fun catalogPage(
@@ -95,12 +179,14 @@ class JmComicEngine(
 
     override suspend fun getTitle(id: String): TitleDetails = withContext(Dispatchers.IO) {
         val albumId = checkedId(id)
-        val album = safe("title details") { api().getAlbum(albumId) }
-        rememberCover(album.image)
+        val apiClient = api()
+        val album = safe("title details") { apiClient.getAlbum(albumId) }
+        val cover = coverUrl(album.id, album.image)
+        rememberCover(cover)
         TitleDetails(
             id = album.id,
             title = album.title.orEmpty().ifBlank { album.id },
-            coverUrl = album.image?.takeIf(String::isNotBlank)?.let { NativeSourceImageUrls.remote(manifest.id, it) },
+            coverUrl = cover?.let { NativeSourceImageUrls.remote(manifest.id, it) },
             description = album.description?.takeIf(String::isNotBlank),
             authors = album.authors.orEmpty().filter(String::isNotBlank).distinct(),
             artists = album.actors.orEmpty().filter(String::isNotBlank).distinct(),
@@ -177,7 +263,7 @@ class JmComicEngine(
                 // headers, and bound each bootstrap request so the source does not fail during a
                 // short mobile wait while the SDK refreshes its domain directory.
                 val configuration = JmConfiguration.Builder()
-                    .apiDomains(STATIC_API_DOMAINS)
+                    .apiDomains(apiLineDomains())
                     .headers(API_HEADERS)
                     .retryTimes(3)
                     .timeout(Duration.ofSeconds(12))
@@ -201,6 +287,16 @@ class JmComicEngine(
         }
     }
 
+    private fun apiLineDomains(): List<String> {
+        val configured = manifest.configString("lineHosts")?.split(',')?.map(String::trim)
+            ?.filter { it.isNotBlank() && it.matches(HOST) }
+            ?.distinct()
+            .orEmpty()
+        val defaults = configured.ifEmpty { STATIC_API_DOMAINS }
+        val selected = manifest.configString("lineHost")?.takeIf { it in defaults }
+        return if (selected == null) defaults else listOf(selected) + defaults.filterNot { it == selected }
+    }
+
     private fun loadImages(titleId: String, chapterId: String): List<JmImage> {
         val photo = safe("chapter pages") { api().getPhoto(checkedId(chapterId)) }
         if (photo.albumId != titleId) throw SourceFetchException("${manifest.name}: chapter does not belong to this title")
@@ -217,7 +313,20 @@ class JmComicEngine(
     private fun rememberedImages(titleId: String, chapterId: String): List<JmImage>? =
         synchronized(imageLock) { chapterImages[imageKey(titleId, chapterId)] }
 
-    private fun rememberCovers(items: List<JmAlbumMeta>) = items.forEach { rememberCover(it.image) }
+    private fun rememberCovers(items: List<JmAlbumMeta>) = items.forEach { rememberCover(coverUrl(it.id, it.image)) }
+
+    /** Search responses often leave `image` blank even though the SDK has a current image CDN. */
+    private fun coverUrl(id: String, provided: String?): String? {
+        provided?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let { return it }
+        val current = client as? AbstractJmClient ?: return null
+        val imageDomain = JmConstants.DEFAULT_IMAGE_DOMAINS.lastOrNull()
+        return runCatching {
+            if (imageDomain.isNullOrBlank()) current.getAlbumCoverUrl(id, "_3x4")
+            else current.getAlbumCoverUrl(id, imageDomain, "_3x4")
+        }
+            .getOrNull()
+            ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+    }
 
     private fun rememberCover(url: String?) {
         if (url.isNullOrBlank() || !url.startsWith("https://", ignoreCase = true)) return
@@ -240,13 +349,16 @@ class JmComicEngine(
         )
     }
 
-    private fun summary(item: JmAlbumMeta) = TitleSummary(
-        id = item.id,
-        title = item.title.orEmpty().ifBlank { item.id },
-        coverUrl = item.image?.takeIf(String::isNotBlank)?.let { NativeSourceImageUrls.remote(manifest.id, it) },
-        subtitle = item.authors.orEmpty().filter(String::isNotBlank).distinct().joinToString("、").ifBlank { null },
-        typeLabel = item.category?.title?.takeIf(String::isNotBlank),
-    )
+    private fun summary(item: JmAlbumMeta): TitleSummary {
+        val cover = coverUrl(item.id, item.image)
+        return TitleSummary(
+            id = item.id,
+            title = item.title.orEmpty().ifBlank { item.id },
+            coverUrl = cover?.let { NativeSourceImageUrls.remote(manifest.id, it) },
+            subtitle = item.authors.orEmpty().filter(String::isNotBlank).distinct().joinToString("、").ifBlank { null },
+            typeLabel = item.category?.title?.takeIf(String::isNotBlank),
+        )
+    }
 
     private fun sortOrder(value: String): OrderBy = when (value.lowercase()) {
         "views", "most_viewed", "popular" -> OrderBy.MOST_VIEWED
@@ -283,10 +395,12 @@ class JmComicEngine(
     private fun imageKey(titleId: String, chapterId: String) = "$titleId\u0000$chapterId"
 
     private companion object {
+        const val BROWSE_FILTER = "jm_browse"
         const val CLIENT_INIT_TIMEOUT_SECONDS = 90L
         const val MAX_CACHED_CHAPTERS = 48
         const val MAX_CACHED_COVERS = 256
         val ID = Regex("[A-Za-z0-9_-]{1,80}")
+        val HOST = Regex("[a-z0-9](?:[a-z0-9.-]{1,251}[a-z0-9])?")
         val STATIC_API_DOMAINS = listOf(
             "www.cdnutc.club",
             "www.cdnutc.cc",

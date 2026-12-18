@@ -24,6 +24,38 @@ class WnacgParsingTest {
     }
 
     @Test
+    fun mobileGalleryIdsUseTheConfiguredDetailRouteAndHost() {
+        assertEquals(
+            "https://www.wnacg.com/photos-index-aid-24680.html",
+            WnacgParsing.detailUrl("https://www.wnacg.com", "24680").toString(),
+        )
+        assertNull(WnacgParsing.detailUrl("https://www.wnacg.com", "https://elsewhere.example/24680"))
+        assertTrue(WnacgParsing.sameSiteOrigin("https://www.wnacg.com/a", "https://www.wnacg.com/b"))
+        assertTrue(WnacgParsing.sameSiteOrigin("https://www.wnacg.com/a", "https://wnacg.com/b"))
+        assertTrue(!WnacgParsing.sameSiteOrigin("https://www.wnacg.com/a", "https://elsewhere.example/b"))
+    }
+
+    @Test
+    fun blankSearchRoutesExposeKnownRankingAndCategoryFeeds() {
+        val manifest = SourceManifest(
+            id = "wnacg-test",
+            name = "WNACG test",
+            engine = "wnacg",
+            baseUrl = "https://www.wnacg.com",
+            engineConfig = JsonObject(emptyMap()),
+        )
+        val sections = WnacgEngine(manifest, AppHttp(CookieJar.NO_COOKIES)).browseSections()
+
+        assertEquals(9, sections.size)
+        assertEquals("day", sections.first { it.id == "ranking-day" }.filters.selected("ranking"))
+        assertEquals("3", sections.first { it.id == "category-3" }.filters.selected("category"))
+        assertEquals(
+            "https://www.wnacg.com/albums-index-page-2-cate-3.html",
+            WnacgParsing.catalogueUrl("https://www.wnacg.com", 2, category = "3").toString(),
+        )
+    }
+
+    @Test
     fun gallerySearchParsesIdsTitlesCoversAndNextPage() {
         val result = WnacgParsing.listing(fixture("list.html"), "https://wnacg.com/search/index.php?p=1", 1)
 
@@ -45,6 +77,10 @@ class WnacgParsingTest {
         assertEquals(listOf("24680", "13579"), result.items.map { it.id })
         assertEquals(listOf("移动端测试画廊", "第二本"), result.items.map { it.title })
         assertEquals("https://img.example.test/covers/24680.webp", result.items[0].coverUrl)
+        assertEquals(
+            "https://www.wnacg.com/photos-index-aid-24680.html",
+            WnacgParsing.detailUrl("https://www.wnacg.com", result.items[0].id).toString(),
+        )
         assertEquals("https://img.example.test/covers/13579.jpg", result.items[1].coverUrl)
         assertTrue(result.hasNext)
     }

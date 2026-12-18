@@ -6,8 +6,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.lume.app.data.server.ServerAuth
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -100,6 +103,7 @@ import com.lume.app.LocalAppContainer
 import com.lume.app.R
 import com.lume.app.data.library.LibImportStage
 import com.lume.app.data.library.LibImportStatus
+import com.lume.app.data.network.LineProbeResult
 import com.lume.app.data.source.SourceEngines
 import com.lume.app.domain.CatalogSource
 import com.lume.app.domain.PackState
@@ -114,7 +118,7 @@ import com.lume.app.ui.source.SourceLoginActivity
 import com.lume.app.ui.theme.AppColors
 import com.lume.app.ui.theme.animatedItem
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SourcesScreen(nav: NavHostController) {
     val context = LocalContext.current
@@ -126,6 +130,9 @@ fun SourcesScreen(nav: NavHostController) {
     val pinned by vm.pinned.collectAsState()
     val importStatus by vm.importStatus.collectAsState()
     val problems by vm.problems.collectAsState()
+    val lineChooserSourceId = vm.lineChooserSourceId
+    val lineProbeResults = vm.lineProbeResults
+    val probingLines = vm.probingLines
     val snack = remember { SnackbarHostState() }
     val importPackFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::importFile)
@@ -219,7 +226,11 @@ fun SourcesScreen(nav: NavHostController) {
                         hasSettings = source.settings().isNotEmpty(),
                         problem = problems[id],
                         modifier = animatedItem(),
-                        onSelect = { vm.setActive(id) },
+                        onSelect = {
+                            vm.setActive(id)
+                            nav.navigate(Routes.browse(id))
+                        },
+                        onLineChoices = { vm.openLineChooser(id) },
                         onBrowse = { nav.navigate(Routes.browse(id)) },
                         onSettings = { settingsForId = source.manifest.id },
                         onPin = { vm.setPinned(id, it) },
@@ -239,6 +250,12 @@ fun SourcesScreen(nav: NavHostController) {
                     color = AppColors.textTertiary,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(vertical = 8.dp),
+                )
+                Text(
+                    stringResource(R.string.source_line_long_press_hint),
+                    color = AppColors.textTertiary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
         }
@@ -266,6 +283,19 @@ fun SourcesScreen(nav: NavHostController) {
             onSave = vm::savePicaCredentials,
             onClear = vm::clearPicaCredentials,
             onDismiss = vm::dismissPicaCredentials,
+        )
+    }
+
+    lineChooserSourceId?.let { sourceId ->
+        val source = sources.firstOrNull { it.manifest.id == sourceId }
+        SourceLineChooserDialog(
+            sourceName = source?.manifest?.name ?: sourceId,
+            results = lineProbeResults[sourceId].orEmpty(),
+            allResults = lineProbeResults,
+            selectedHost = source?.let(::selectedLineHost),
+            testing = probingLines,
+            onSelect = { vm.selectLine(sourceId, it) },
+            onDismiss = vm::closeLineChooser,
         )
     }
 
@@ -651,6 +681,7 @@ private fun SourcesSectionLabel(text: String) {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CatalogSourceRow(
     source: CatalogSource,
@@ -667,6 +698,7 @@ private fun CatalogSourceRow(
     problem: SourceProblem?,
     modifier: Modifier,
     onSelect: () -> Unit,
+    onLineChoices: () -> Unit,
     onBrowse: () -> Unit,
     onSettings: () -> Unit,
     onPin: (Boolean) -> Unit,
@@ -690,7 +722,11 @@ private fun CatalogSourceRow(
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) AppColors.selection else AppColors.surface)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .combinedClickable(
+                role = Role.RadioButton,
+                onClick = onSelect,
+                onLongClick = onLineChoices,
+            )
             .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -847,6 +883,108 @@ private fun CatalogSourceRow(
         }
     }
 }
+
+@Composable
+private fun SourceLineChooserDialog(
+    sourceName: String,
+    results: List<LineProbeResult>,
+    allResults: Map<String, List<LineProbeResult>>,
+    selectedHost: String?,
+    testing: Boolean,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val reachableSources = allResults.values.count { rows -> rows.any(LineProbeResult::reachable) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.source_line_dialog_title, sourceName)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    stringResource(R.string.source_line_dialog_hint),
+                    color = AppColors.textSecondary,
+                    fontSize = 12.sp,
+                )
+                if (testing) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = AppColors.accent,
+                        trackColor = AppColors.background,
+                    )
+                    Text(stringResource(R.string.source_line_auto_testing), color = AppColors.textTertiary, fontSize = 12.sp)
+                }
+                if (allResults.isNotEmpty()) {
+                    Text(
+                        stringResource(R.string.source_line_tested_summary, reachableSources, allResults.size),
+                        color = AppColors.textTertiary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                    )
+                }
+                if (results.isEmpty() && !testing) {
+                    Text(
+                        stringResource(R.string.source_line_probe_none),
+                        color = AppColors.textTertiary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+                results.forEach { result ->
+                    val selected = result.host.equals(selectedHost, ignoreCase = true)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) AppColors.selection else AppColors.surface)
+                            .clickable(enabled = result.reachable) { onSelect(result.host) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = { if (result.reachable) onSelect(result.host) },
+                            enabled = result.reachable,
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = AppColors.accentText,
+                                unselectedColor = AppColors.textSecondary,
+                            ),
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(result.host, color = AppColors.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val status = if (result.reachable) {
+                                stringResource(
+                                    R.string.source_line_status_ok,
+                                    result.statusCode ?: 0,
+                                    result.elapsedMillis ?: 0L,
+                                )
+                            } else {
+                                stringResource(R.string.source_line_status_failed, result.failure ?: "HTTP ${result.statusCode ?: 0}")
+                            }
+                            Text(status, color = if (result.reachable) AppColors.textSecondary else AppColors.danger, fontSize = 11.sp)
+                        }
+                        if (selected) Text(
+                            stringResource(R.string.source_line_selected),
+                            color = AppColors.accentText,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+    )
+}
+
+private fun selectedLineHost(source: CatalogSource): String? = source.manifest.configString("lineHost") ?: runCatching {
+    java.net.URI(source.manifest.configString("apiBase") ?: source.manifest.baseUrl).host
+}.getOrNull()
 
 @Composable
 private fun PicaCredentialsDialog(

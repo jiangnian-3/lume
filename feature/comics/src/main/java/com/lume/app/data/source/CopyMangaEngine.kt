@@ -1,21 +1,27 @@
 package com.lume.app.data.source
 
+import com.lume.app.R
+import com.lume.app.data.locale.appString
 import com.lume.app.data.network.AntiBot
 import com.lume.app.data.network.AppHttp
+import com.lume.app.domain.BrowseSection
 import com.lume.app.domain.CloudflareException
 import com.lume.app.data.network.RetryInterceptor
 import com.lume.app.data.network.SourceHttpException
 import com.lume.app.domain.Chapter
 import com.lume.app.domain.ComicPage
 import com.lume.app.domain.ComicSource
+import com.lume.app.domain.FilterList
 import com.lume.app.domain.HomeFeed
 import com.lume.app.domain.PagedResult
 import com.lume.app.domain.SourceFetchException
+import com.lume.app.domain.SourceFilter
 import com.lume.app.domain.SourceManifest
 import com.lume.app.domain.SourceSetting
 import com.lume.app.domain.SourceLinks
 import com.lume.app.domain.TitleDetails
 import com.lume.app.domain.TitleSummary
+import com.lume.app.domain.choose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,18 +68,87 @@ class CopyMangaEngine(
         SourceSetting.Text("apiBase", "API host", apiBase),
     )
 
+    override fun getFilters(): FilterList = FilterList(
+        listOf(
+            SourceFilter.Select(
+                id = "ordering",
+                name = appString(R.string.filter_sort),
+                options = listOf("-popular", "-datetime_updated"),
+                labels = listOf(appString(R.string.filter_sort_popular), appString(R.string.filter_sort_latest)),
+            ),
+            SourceFilter.Select(
+                id = "top",
+                name = appString(R.string.filter_status),
+                options = listOf("", "finish"),
+                labels = listOf(appString(R.string.category_all), appString(R.string.filter_status_completed)),
+            ),
+            SourceFilter.Select(
+                id = "feed",
+                name = appString(R.string.section_trending),
+                options = listOf("catalogue", "recommendations", "ranking"),
+                labels = listOf(appString(R.string.category_all), appString(R.string.source_section_recommendations), appString(R.string.source_section_ranking)),
+            ),
+            SourceFilter.Select(
+                id = "audience_type",
+                name = appString(R.string.source_ranking_audience),
+                options = listOf("male", "female"),
+                labels = listOf(appString(R.string.source_audience_male), appString(R.string.source_audience_female)),
+            ),
+            SourceFilter.Select(
+                id = "date_type",
+                name = appString(R.string.source_ranking_period),
+                options = listOf("day", "week", "month", "total"),
+                labels = listOf(
+                    appString(R.string.source_ranking_day),
+                    appString(R.string.source_ranking_week),
+                    appString(R.string.source_ranking_month),
+                    appString(R.string.source_ranking_total),
+                ),
+            ),
+        ),
+    )
+
+    override fun browseSections(): List<BrowseSection> {
+        val filters = getFilters()
+        val sections = mutableListOf(
+            BrowseSection("recommendations", appString(R.string.source_section_recommendations), filters.choose("feed", "recommendations")),
+            BrowseSection("completed", appString(R.string.section_completed), filters.choose("top", "finish")),
+        )
+        for (audience in listOf("male", "female")) {
+            for (period in listOf("day", "week", "month", "total")) {
+                val periodName = when (period) {
+                    "day" -> appString(R.string.source_ranking_day)
+                    "week" -> appString(R.string.source_ranking_week)
+                    "month" -> appString(R.string.source_ranking_month)
+                    else -> appString(R.string.source_ranking_total)
+                }
+                val audienceName = if (audience == "male") appString(R.string.source_audience_male) else appString(R.string.source_audience_female)
+                val filtersForRank = filters.choose("feed", "ranking")
+                    .choose("audience_type", audience)
+                    .choose("date_type", period)
+                sections += BrowseSection("ranking-$audience-$period", "$audienceName · $periodName", filtersForRank)
+            }
+        }
+        return sections
+    }
+
     override suspend fun getPopular(page: Int): PagedResult<TitleSummary> =
         listing("/api/v3/comics", page, listOf("ordering" to "-popular"))
 
     override suspend fun getLatest(page: Int): PagedResult<TitleSummary> =
         listing("/api/v3/comics", page, listOf("ordering" to "-datetime_updated"))
 
-    override suspend fun search(query: String, page: Int, filters: com.lume.app.domain.FilterList): PagedResult<TitleSummary> =
-        listing(
+    override suspend fun search(query: String, page: Int, filters: FilterList): PagedResult<TitleSummary> {
+        if (query.isBlank()) {
+            val route = CopyMangaParsing.catalogueRoute(filters)
+            return listing(route.path, page, route.query)
+        }
+        return listing(
             "/api/v3/search/comic",
             page,
             listOf("q" to query.trim(), "q_type" to ""),
         )
+    }
 
     private suspend fun listing(path: String, page: Int, extra: List<Pair<String, String>>): PagedResult<TitleSummary> {
         val safePage = page.coerceAtLeast(1)
@@ -332,6 +407,29 @@ private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine
 
 internal object CopyMangaParsing {
     data class Group(val pathWord: String, val name: String)
+    data class CatalogueRoute(val path: String, val query: List<Pair<String, String>>)
+
+    fun catalogueRoute(filters: FilterList): CatalogueRoute {
+        if (filters.selected("feed") == "recommendations") {
+            return CatalogueRoute("/api/v3/recs", listOf("pos" to "3200102"))
+        }
+        if (filters.selected("feed") == "ranking") {
+            val audience = filters.selected("audience_type")?.takeIf { it in setOf("male", "female") } ?: "male"
+            val period = filters.selected("date_type")?.takeIf { it in setOf("day", "week", "month", "total") } ?: "day"
+            return CatalogueRoute(
+                "/api/v3/ranks",
+                listOf("_update" to "true", "type" to "1", "audience_type" to audience, "date_type" to period),
+            )
+        }
+        val ordering = filters.selected("ordering")
+            ?.takeIf { it in setOf("-popular", "-datetime_updated") }
+            ?: "-popular"
+        val top = filters.selected("top")?.takeIf { it == "finish" }
+        return CatalogueRoute(
+            path = "/api/v3/comics",
+            query = listOf("ordering" to ordering) + listOfNotNull(top?.let { "top" to it }),
+        )
+    }
 
     fun results(body: String, operation: String): JsonElement {
         val root = try {
@@ -352,9 +450,14 @@ internal object CopyMangaParsing {
     }
 
     fun listing(results: JsonElement, page: Int, limit: Int, baseUrl: String): PagedResult<TitleSummary> {
-        val obj = results as? JsonObject ?: throw SourceFetchException("CopyManga list results are not an object")
-        val items = obj["list"].asArray().mapNotNull { row ->
-            val comic = row as? JsonObject ?: return@mapNotNull null
+        val obj = results as? JsonObject
+        val rows = obj?.get("list").asArray().takeIf { it.isNotEmpty() }
+            ?: obj?.get("comics").asArray().takeIf { it.isNotEmpty() }
+            ?: (results as? JsonArray)
+            ?: JsonArray(emptyList())
+        val items = rows.mapNotNull { row ->
+            val envelope = row as? JsonObject ?: return@mapNotNull null
+            val comic = envelope["comic"].objOrNull() ?: envelope
             val id = comic.str("path_word") ?: return@mapNotNull null
             val title = comic.str("name") ?: return@mapNotNull null
             TitleSummary(

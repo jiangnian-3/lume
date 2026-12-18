@@ -4,12 +4,12 @@
   "name": "绅士漫画",
   "version": "1.0.0",
   "engine": "wnacg",
-  "baseUrl": "https://wnacg.com",
+  "baseUrl": "https://www.wnacg.com",
   "mediaKind": "comics",
   "language": "zh",
   "nsfw": true,
   "headers": {
-    "Referer": "https://wnacg.com/"
+    "Referer": "https://www.wnacg.com/"
   },
   "engineConfig": {
     "rateLimit": 0.5

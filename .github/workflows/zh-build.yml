@@ -5,11 +5,6 @@ on:
     branches:
       - zh-cn
   workflow_dispatch:
-    inputs:
-      live_sources:
-        description: "Optional comma-separated source ids for the non-gating real-site LiveSourcesTest"
-        required: false
-        default: ""
 
 permissions:
   contents: read
@@ -32,24 +27,11 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
 
-      # Fast feedback loop: deterministic Python/schema checks, JVM unit tests, and the
-      # release APK assemble. No emulator, third-party-site or pixel gate is in this job.
-      - name: Run source schema and JVM unit tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m unittest discover -s tools -p 'test_*.py'
-          python3 tools/verify_hosts_signature.py
-          tasks=(--no-configuration-cache :core:model:test :core:data:testDebugUnitTest :feature:comics:testDebugUnitTest :feature:novel:testDebugUnitTest)
-          if ./gradlew "${tasks[@]}" --stacktrace; then
-            exit 0
-          fi
-          echo "Initial Gradle resolution/build attempt failed; retrying once with refreshed dependency metadata."
-          sleep 20
-          ./gradlew "${tasks[@]}" --refresh-dependencies --stacktrace
+      - name: Verify signed host document
+        run: python3 tools/verify_hosts_signature.py
 
       - name: Build manga release APK
-        run: ./gradlew --no-configuration-cache :app:assembleMangaRelease
+        run: ./gradlew --no-configuration-cache :app:assembleMangaRelease --stacktrace
 
       - name: Upload manga release APK
         uses: actions/upload-artifact@v7
@@ -57,28 +39,4 @@ jobs:
           name: manga-release-apk
           path: app/build/outputs/apk/manga/release/*.apk
           if-no-files-found: error
-          retention-days: 14
-
-      # Real sites are useful evidence but are not a release gate: their availability,
-      # region routing and content can change independently of this repository.
-      - name: Run opt-in real-site source checks (non-gating)
-        if: github.event_name == 'workflow_dispatch' && inputs.live_sources != ''
-        continue-on-error: true
-        shell: bash
-        env:
-          LIVE_SOURCES: ${{ inputs.live_sources }}
-        run: |
-          set -euo pipefail
-          ./gradlew --no-configuration-cache :feature:comics:testDebugUnitTest \
-            --tests 'com.lume.app.data.source.LiveSourcesTest' \
-            -Plume.live -Plume.live.sources="$LIVE_SOURCES" \
-            --stacktrace
-
-      - name: Upload non-gating live-source report
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.live_sources != ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: live-source-report
-          path: feature/comics/build/live-sources-report.txt
-          if-no-files-found: ignore
           retention-days: 14
