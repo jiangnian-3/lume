@@ -1,19 +1,19 @@
 # Lume Phase 3 — 工作记录
 
-更新时间：2026-12-18 04:45 UTC。状态：**未完成**。`zh-cn` 与 `fork/zh-cn` 已推送代码提交 `ca04dad415198a8a552ca43a9632819312421b2c`，其后另有仅更新记录的提交。变更已推送但没有该 SHA 对应的 Actions run，手动 dispatch 返回 HTTP 422 `Actions has been disabled for this repository`。本轮只完成静态/离线检查；没有 Kotlin/Gradle 构建、模拟器出图、新 APK、手机回读或真机验收。当前 build lane 已改为 build-only，但 GitHub runner 未执行。此前 APK 与当前 commit 不同，不能作为本轮交付。保持未完成状态。
+更新时间：2026-12-18 04:59 UTC。状态：**未完成**。`zh-cn` 与 `fork/zh-cn` 已推送 Phase 3 代码提交 `ca04dad415198a8a552ca43a9632819312421b2c` 及 Pica selected-line follow-up `16aa0ec94fa60b4d4916e985d5a82526e3d89202`；之后有报告-only commits。当前 Actions 没有这两个代码 SHA 的 run，手动 dispatch 仍返回 HTTP 422 `Actions has been disabled for this repository`。本轮完成的只有静态/离线检查；没有 Kotlin/Gradle 构建、模拟器出图、新 APK、手机回读或真机验收。Build-only workflow 已提交但 runner 未执行。此前 APK 与当前代码不同，不能作为本轮交付。保持未完成状态。
 
-## 当前续跑状态（2026-12-18 04:45 UTC）
+## 当前续跑状态（2026-12-18 04:59 UTC）
 
-- `ca04dad`：JM/Pica/CopyManga/WNACG catalogue sections；JM 的空封面字段回退到 SDK 生成 URL；WNACG detail 请求限时和规范域检查；Sources 页长按开线路面板、根地址无凭据测速、选线写入后重建实际 source route，单击行进入该源目录；`zh-build` 删除 JVM/断言 gate，只做 host-signature check 与 release assemble/upload。
-- Pica 使用 pinned JUKOMU SDK 的 `TimeOption.DAY1/DAY7/DAY30` leaderboard 与 `getRandomAlbums()`；因这些 endpoint 没有 page 参数，page>1 返回空，未伪造 next page。JM sections 接 SDK random, serialization 和 categories sort；CopyManga sections 10 个；WNACG sections 9 个。各路由/响应需由 CI/live 实测确认。
+- `ca04dad` / `16aa0ec`：JM/Pica/CopyManga/WNACG catalogue sections；JM 的空封面字段回退到 SDK 生成 URL；WNACG detail 请求限时和规范域检查；Sources 页长按开线路面板、根地址无凭据测速、选线写入后重建实际 source route，单击行进入该源目录；Pica SDK 使用清单里的 API line hosts 并将保存线路放到 JUKOMU configuration 优先位；`zh-build` 删除 JVM/断言 gate，只做 host-signature check 与 release assemble/upload。
+- Pica 使用 pinned JUKOMU SDK 的 `TimeOption.DAY1/DAY7/DAY30` leaderboard 与 `getRandomAlbums()`；清单持有四个 SDK API hosts，选中的线路通过 `PicaConfiguration.domains(...)` 注入。JM sections 接 SDK random, serialization 和 categories sort；CopyManga sections 10 个；WNACG sections 9 个。各路由/响应需由 CI/live 实测确认。
 - Lines probe 是无 cookies/headers 的 HTTPS root status 响应检测：最多 6 hosts/source、3 并发、3 秒；它不证明目录、登录或挑战通过。保存的线路用于 JM `lineHost` 或其他引擎实际请求 URL，不只是 radio state。单击源行现在直接导航到 Browse。静态代码尚未编译，故不算实现验收。
 - 实测：`python3 -m unittest discover -s ci -p 'test_*.py' -v` 9 passed；`python3 tools/verify_hosts_signature.py` 通过，payload 412 bytes、SHA-256 `53c7feb4df31abbf0d2abf163d38b6205bd6fefb17df0d20a834fa76f2df6e66`；全部 source JSON、EN/ZH XML 解析、翻译键完整；`git diff --check` 通过。Jm/Pica 新 tests 与 Copy/WNACG Kotlin tests 未运行。
-- GitHub：push 成功、fork 读取到新 SHA；`GET .../actions/runs?head_sha=ca04dad...` 空。`gh workflow run zh-build.yml --repo jiangnian-3/lume --ref zh-cn` → 422 Actions disabled。API read-only 显示 `workflow state=active` 与 repo actions `enabled=true`，状态矛盾未解；不再空推/盲改权限。未有当前 commit 的 APK artifact。
+- GitHub：push 成功、fork 读取到当前代码 SHA；`GET .../actions/runs?head_sha=ca04dad...` 与 `...16aa0ec...` 均空。`gh workflow run zh-build.yml --repo jiangnian-3/lume --ref zh-cn` → 422 Actions disabled。API read-only 显示 `workflow state=active` 与 repo actions `enabled=true`，状态矛盾未解；不再空推/盲改权限。未有当前 commit 的 APK artifact。
 - 看过全部 10 张原真机 camera 截图（存档 contact sheets：`work/phase3-realdevice-review/camera-01-05.jpg`、`camera-06-10.jpg`），确认过度局部/对白和边界裁切及近似连续帧；看过 source errors contact sheet，JM 初始化错误与 WNACG detail spinner 均可见。它们是问题证据，不是新构建或修复验收。没有新模拟器图和 Zachary 的 phone feedback。
-- 最新可证手机交付仍是旧 commit `8b534d3` APK：`8,187,299 bytes`，SHA-256 `d6fa0407286e31f45aa23b3d3d7d12be282bc5f929433974d378dafd0d6e55cd`，`/sdcard/Download/lume/Lume-Phase3-50170468460-manga-release.apk`。它没有 `ca04dad` 的改动；本轮未覆盖、未安装、未远程启动。
+- 最新可证手机交付仍是旧 commit `8b534d3` APK：`8,187,299 bytes`，SHA-256 `d6fa0407286e31f45aa23b3d3d7d12be282bc5f929433974d378dafd0d6e55cd`，`/sdcard/Download/lume/Lume-Phase3-50170468460-manga-release.apk`。它没有 `ca04dad` 或 `16aa0ec` 的改动；本轮未覆盖、未安装、未远程启动。
 - **下一门**：解决/获得获准的 remote build runner，构建并修 compile errors，再运行 emulator smoke / four-source flow / Pica secure-login path / Generic real site / updater tests；对新 APK 做生产证书与 zipalign 核验、推入 `/sdcard/Download/lume/` 并回读精确字节/hash。然后等 Zachary 真机测 camera。`RESULT-GROUP-C.md` 的并发 diff 仍未触碰。
 
-历史阶段记录如下，按记录时点理解；若与上述 04:45 状态冲突，以当前续跑状态为准。
+历史阶段记录如下，按记录时点理解；若与上述 04:59 状态冲突，以当前续跑状态为准。
 
 历史状态快照，记录于 2026-12-18 04:06 CST。状态：**未完成**。当前 `zh-cn`/`fork/zh-cn` HEAD 为 `516af4034f23ffc91479706cf9a6e097df564fc2`。最新 CI run `50138191734` 的 Kotlin/JVM tests、Manga release 构建、临时 CI 签名及 Android instrumentation 均通过，但 API 33 UI smoke 在进入阅读器前失败；根因已从日志、失败截图及公开页面结构定位到 Generic HTML 引擎把 Baozi `amp-list` 中的 AMP Mustache 模板卡片（`{{comic_id}}`、`{{name}}`）当作真实条目解析，随后对模板封面 URL 构造 `URI` 时抛 `Illegal character in path`，目录只显示 Retry。已在未提交的 `GenericSourceEngine.kt` 中过滤双大括号模板 ID/标题，并让无效可选封面/图片不再中断整页；回归测试补入模板卡片及坏封面场景。该修复尚未推送、未获 CI 验证。此前 run 的已构建 APK 仅为未签名发布产物/临时 CI 签名测试副本，不是最终同证书交付物。四源真实 App 流程、Pica 登录、Generic/Baozi 实际出图、更新回滚/篡改负测、正式签名 APK 与手机 Download 回读仍未验收；镜头体验还须 Zachary 真机测试。不得宣称 Phase 3 完成。
 
