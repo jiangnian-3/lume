@@ -233,9 +233,9 @@ class GenericSourceEngineTest {
             val chapter = engine.getChapters(title.id).single()
             assertEquals("$base/chapter/1", chapter.url)
             assertEquals("$base/images/1.jpg", engine.getPages(chapter).single().imageUrl)
-            assertTrue(observed.any { (method, line) -> method == "POST" && line.contains("q=%E9%9B%AA+%26+%E6%9C%88&page=1") })
-            assertTrue(observed.any { (method, line) -> method == "POST" && line.contains("\"chapter\":\"chapter-1\"") && line.contains("\"sourceUrl\":\"$base/chapter/1\"") })
-            assertTrue(observed.any { (method, line) -> method == "GET" && line.startsWith("/title/one/chapters?") })
+            assertTrue("observed=$observed", observed.any { (method, line) -> method == "POST" && line.contains("q=%E9%9B%AA+%26+%E6%9C%88&page=1") })
+            assertTrue("observed=$observed", observed.any { (method, line) -> method == "POST" && line.contains("\"chapter\":\"chapter-1\"") && line.contains("\"sourceUrl\":\"$base/chapter/1\"") })
+            assertTrue("observed=$observed", observed.any { (method, line) -> method == "GET" && line.startsWith("/title/one/chapters?") })
         } finally {
             server.stop(0)
         }
