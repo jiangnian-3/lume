@@ -298,7 +298,8 @@ class OpdsEngine(
         val request = Request.Builder().url(url).header("User-Agent", http.userAgent).build()
         http.okHttp.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw SourceHttpException(response.code, url)
-            response.body.byteStream().use { input -> part.outputStream().use { input.copyTo(it) } }
+            val body = response.body ?: throw IOException("OPDS acquisition response has no body")
+            body.byteStream().use { input -> part.outputStream().use { input.copyTo(it) } }
         }
         if (!part.renameTo(target)) {
             part.copyTo(target, overwrite = true)

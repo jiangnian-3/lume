@@ -138,8 +138,9 @@ class LibSocialEngine(
                 .build()
             http.okHttp.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
+                val body = response.body ?: return@use null
                 // A server that ignores Range sends the whole page; read only the start.
-                val source = response.body.source()
+                val source = body.source()
                 source.request(IMAGE_HEAD_BYTES.toLong())
                 val buffer = source.buffer
                 buffer.readByteArray(minOf(buffer.size, IMAGE_HEAD_BYTES.toLong()))
