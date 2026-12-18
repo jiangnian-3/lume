@@ -231,35 +231,7 @@ class JmComicEngine(
                 coverImage(url)
             }
         }
-        restoreImageBytes(image)
-    }
-
-    private fun restoreImageBytes(image: JmImage): ByteArray {
-        val candidates = JmComicMapping.imageCandidates(
-            image = image,
-            imageDomains = JmConstants.DEFAULT_IMAGE_DOMAINS.toList(),
-            maxAttempts = MAX_IMAGE_HOST_ATTEMPTS,
-        )
-        var lastFailure: Throwable? = null
-        try {
-            val jmClient = api()
-            for (candidate in candidates) {
-                try {
-                    return jmClient.fetchImageBytes(candidate)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    lastFailure = error
-                }
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: SourceFetchException) {
-            throw error
-        } catch (error: Exception) {
-            lastFailure = error
-        }
-        throw safeFailure("image restore", lastFailure ?: IllegalStateException("No trusted image host"))
+        safe("image restore") { api().fetchImageBytes(image) }
     }
 
     override fun webUrl(titleId: String): String = "$siteBase/album/${checkedId(titleId)}"
@@ -427,7 +399,6 @@ class JmComicEngine(
         const val CLIENT_INIT_TIMEOUT_SECONDS = 90L
         const val MAX_CACHED_CHAPTERS = 48
         const val MAX_CACHED_COVERS = 256
-        const val MAX_IMAGE_HOST_ATTEMPTS = 4
         val ID = Regex("[A-Za-z0-9_-]{1,80}")
         val HOST = Regex("[a-z0-9](?:[a-z0-9.-]{1,251}[a-z0-9])?")
         val STATIC_API_DOMAINS = listOf(
@@ -480,35 +451,6 @@ private const val MAX_CAUSE_DETAILS = 4
 private const val MAX_ERROR_DETAIL_LENGTH = 180
 
 internal object JmComicMapping {
-    fun imageCandidates(image: JmImage, imageDomains: List<String>, maxAttempts: Int): List<JmImage> {
-        if (maxAttempts <= 1) return listOf(image)
-        val uri = runCatching { java.net.URI(image.getUrl()) }.getOrNull() ?: return listOf(image)
-        if (!uri.scheme.equals("https", ignoreCase = true) || uri.userInfo != null || uri.port != -1 ||
-            uri.rawQuery != null || uri.fragment != null
-        ) return listOf(image)
-        val segments = uri.rawPath.orEmpty().split('/')
-        val photoId = segments.getOrNull(3).orEmpty()
-        val filename = segments.getOrNull(4).orEmpty()
-        if (segments.size != 5 || segments[1] != "media" || segments[2] != "photos" ||
-            photoId != image.getPhotoId() || !photoId.matches(ID) ||
-            filename != image.getFilename() || !filename.matches(IMAGE_FILENAME)
-        ) return listOf(image)
-
-        val originalHost = uri.host?.lowercase().orEmpty()
-        val hosts = (listOf(originalHost) + imageDomains)
-            .map(String::trim)
-            .filter { it.matches(HOST_PATTERN) }
-            .distinct()
-            .take(maxAttempts.coerceAtLeast(1))
-        if (hosts.isEmpty()) return listOf(image)
-        return hosts.map { host ->
-            if (host == originalHost) image else JmImage(
-                image.getPhotoId(), image.getScrambleId(), image.getFilename(),
-                "https://$host${uri.rawPath}", image.getQueryParams(), image.getSortOrder(),
-            )
-        }
-    }
-
     fun chapters(engine: String, albumId: String, metas: List<JmPhotoMeta>): List<Chapter> =
         metas.sortedBy(JmPhotoMeta::getSortOrder).map { meta ->
             val chapterId = meta.id
@@ -519,10 +461,6 @@ internal object JmComicMapping {
                 number = meta.sortOrder.takeIf { it > 0 }?.toString(),
             )
         }
-
-    private val IMAGE_FILENAME = Regex("[A-Za-z0-9._-]{1,160}")
-    private val HOST_PATTERN = Regex("[a-z0-9](?:[a-z0-9.-]{1,251}[a-z0-9])?")
-    private val ID = Regex("[A-Za-z0-9_-]{1,80}")
 
     fun pages(sourceId: String, albumId: String, chapterId: String, imageCount: Int): List<ComicPage> =
         (0 until imageCount).map { index ->

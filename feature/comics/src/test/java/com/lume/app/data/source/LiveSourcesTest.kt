@@ -230,10 +230,20 @@ class LiveSourcesTest {
                 }
                 val provider = source as? SourceImageBytes
                     ?: return@runBlocking Report(id, Status.FAIL, notes + "native image provider unavailable")
-                val bytes = provider.fetchImageBytes(nativeRequest)
-                val extension = ImageBytes.extension(bytes)
-                    ?: return@runBlocking Report(id, Status.FAIL, notes + "native restored bytes are not a recognized image (${bytes.size} bytes)")
-                notes += "native image restored ($extension, ${bytes.size} bytes)"
+                if (source.manifest.engine == "jmcomic" && !isAndroidRuntime()) {
+                    // The live workflow runs as a JVM unit test. JMComic's pinned core falls back
+                    // to its AWT/ImageIO processor without the Android SPI provider; ImageIO does
+                    // not decode the site's WebP pages. Do not misreport this host-side mismatch as
+                    // a broken app source. The Android provider is covered by its instrumented test;
+                    // real image restoration still needs a working device/emulator run.
+                    warn = true
+                    notes += "native JM image restore skipped: JVM lacks Android WebP processor; device validation required"
+                } else {
+                    val bytes = provider.fetchImageBytes(nativeRequest)
+                    val extension = ImageBytes.extension(bytes)
+                        ?: return@runBlocking Report(id, Status.FAIL, notes + "native restored bytes are not a recognized image (${bytes.size} bytes)")
+                    notes += "native image restored ($extension, ${bytes.size} bytes)"
+                }
             } else {
                 referers.learn(imageUrl, source.manifest)
                 val request = Request.Builder().url(imageUrl)
@@ -302,6 +312,11 @@ class LiveSourcesTest {
         }
     }
 
+
+    private fun isAndroidRuntime(): Boolean {
+        val vm = System.getProperty("java.vm.name").orEmpty()
+        return vm.contains("Dalvik", ignoreCase = true) || vm.contains("ART", ignoreCase = true)
+    }
 
     private fun hostOf(url: String) = java.net.URI(url).host.orEmpty()
 }
