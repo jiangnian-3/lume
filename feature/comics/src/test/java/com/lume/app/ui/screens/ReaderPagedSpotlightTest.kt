@@ -3,12 +3,32 @@ package com.lume.app.ui.screens
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import com.lume.app.domain.page.PageRect
+import com.lume.app.ui.theme.Motion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReaderPagedSpotlightTest {
+    @Test
+    fun guidedCameraUsesShortMonotoneNoOvershootMotion() {
+        assertEquals(220, GUIDED_PANEL_CAMERA_ANIMATION_MS)
+        val easing = Motion.EmphasizedDecelerate
+        var previous = easing.transform(0f)
+        var firstStep = 0f
+        var lastStep = 0f
+        for (index in 1..100) {
+            val value = easing.transform(index / 100f)
+            assertTrue("easing must stay in the camera's 0..1 interpolation range", value in 0f..1f)
+            assertTrue("easing must be monotone, with no overshoot", value >= previous)
+            val delta = value - previous
+            if (index == 1) firstStep = delta
+            if (index == 100) lastStep = delta
+            previous = value
+        }
+        assertTrue("deceleration reduces the final step", lastStep < firstStep)
+    }
+
     @Test
     fun floatRoundingBetweenWidePanelStopsUsesPanWithoutChangingZoom() {
         assertTrue(guidedPanelZoomIsUnchanged(0.89635843f, 0.8963586f))

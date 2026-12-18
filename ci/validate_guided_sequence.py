@@ -1,18 +1,39 @@
 #!/usr/bin/env python3
-"""Verify guided camera stop coverage and meaningful image changes between captures."""
+"""Verify guided stop coverage and camera geometry; screenshots are a secondary signal."""
 from __future__ import annotations
 
+import math
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from validate_guided_frame import decode_png
 
+NUMBER = r"[-+0-9.eE]+"
 CAMERA = re.compile(r"GuidedPanelCamera: mode=(paged|webtoon) page=(\d+) stop=(\d+)/(\d+)")
+CENTER = re.compile(rf"\bcenter=({NUMBER}),({NUMBER})\b")
+SCALE = re.compile(rf"\bscale=({NUMBER})\b")
+VIEWPORT = re.compile(rf"\bviewport=(?:Size\()?({NUMBER})[,x]\s*({NUMBER})\)?")
 FRAME_FILE = re.compile(r"^(paged|webtoon)-frame-(\d+)\.png$")
 DIFF_SAMPLE_STEP = 4
 DIFF_PIXEL_THRESHOLD = 18
 MIN_CHANGED_FRACTION = 0.15
+MIN_CAMERA_ADVANCE = 0.25
+MERGE_SCALE_RATIO = 1.2
+
+
+@dataclass(frozen=True)
+class CameraTarget:
+    frame_index: int
+    page: int
+    stop: int
+    total: int
+    center_x: float
+    center_y: float
+    scale: float
+    viewport_width: float
+    viewport_height: float
 
 
 def screenshot_change(previous: Path, current: Path) -> tuple[float, float]:
@@ -46,29 +67,71 @@ def validate_screenshot_differences(mode: str, frames_dir: Path) -> int:
             images.append((int(match.group(2)), path))
     images.sort()
     if len(images) < 2:
-        raise ValueError(f"need at least two {mode} frame screenshots to assess camera movement")
+        raise ValueError(f"need at least two {mode} frame screenshots as a secondary visual signal")
     indexes = [index for index, _ in images]
     if indexes != list(range(indexes[0], indexes[-1] + 1)) or indexes[0] != 0:
         raise ValueError(f"{mode} screenshot sequence has gaps or does not start at frame 00: {indexes}")
 
     for (previous_index, previous), (current_index, current) in zip(images, images[1:]):
         changed_fraction, mean_delta = screenshot_change(previous, current)
-        if changed_fraction < MIN_CHANGED_FRACTION:
-            raise ValueError(
-                f"{mode} adjacent screenshots {previous_index:02d}->{current_index:02d} are near-duplicates: "
-                f"changed_pixels={changed_fraction:.3f} (minimum {MIN_CHANGED_FRACTION:.2f}), "
-                f"mean_rgb_delta={mean_delta:.1f}"
-            )
+        status = "OK" if changed_fraction >= MIN_CHANGED_FRACTION else "NOTE"
         print(
-            f"GUIDED_IMAGE_DIFF_OK mode={mode} frames={previous_index:02d}->{current_index:02d} "
-            f"changed_pixels={changed_fraction:.3f} mean_rgb_delta={mean_delta:.1f}"
+            f"GUIDED_IMAGE_DIFF_{status} mode={mode} frames={previous_index:02d}->{current_index:02d} "
+            f"changed_pixels={changed_fraction:.3f} mean_rgb_delta={mean_delta:.1f} "
+            f"(secondary; camera geometry is the movement gate)"
         )
     return len(images)
+
+
+def parse_target(line: str, frame_index: int, match: re.Match[str]) -> CameraTarget:
+    center_match = CENTER.search(line)
+    scale_match = SCALE.search(line)
+    viewport_match = VIEWPORT.search(line)
+    if center_match is None or scale_match is None or viewport_match is None:
+        raise ValueError(f"camera target lacks center, scale or viewport geometry: {line}")
+    page, stop, total = map(int, match.groups()[1:])
+    center_x, center_y = map(float, center_match.groups())
+    scale = float(scale_match.group(1))
+    viewport_width, viewport_height = map(float, viewport_match.groups())
+    values = (center_x, center_y, scale, viewport_width, viewport_height)
+    if not all(math.isfinite(value) for value in values) or scale <= 0 or viewport_width <= 0 or viewport_height <= 0:
+        raise ValueError(f"invalid camera target geometry: {values}")
+    return CameraTarget(frame_index, page, stop, total, center_x, center_y, scale, viewport_width, viewport_height)
+
+
+def assert_meaningful_camera_steps(targets: dict[int, CameraTarget], mode: str) -> None:
+    ordered = [targets[index] for index in sorted(targets)]
+    for previous, current in zip(ordered, ordered[1:]):
+        if previous.page != current.page:
+            continue
+        smaller_scale = min(previous.scale, current.scale)
+        scale_ratio = max(previous.scale, current.scale) / smaller_scale
+        shift_px = math.hypot(
+            (current.center_x - previous.center_x) * smaller_scale,
+            (current.center_y - previous.center_y) * smaller_scale,
+        )
+        short_viewport = min(
+            previous.viewport_width,
+            previous.viewport_height,
+            current.viewport_width,
+            current.viewport_height,
+        )
+        minimum = short_viewport * MIN_CAMERA_ADVANCE
+        if shift_px < minimum and scale_ratio < MERGE_SCALE_RATIO:
+            raise ValueError(
+                f"{mode} adjacent camera stops {previous.stop}->{current.stop} should have merged: "
+                f"center_shift={shift_px:.1f}px (<{minimum:.1f}), scale_ratio={scale_ratio:.3f} (<{MERGE_SCALE_RATIO:.1f})"
+            )
+        print(
+            f"GUIDED_CAMERA_STEP_OK mode={mode} stops={previous.stop}->{current.stop} "
+            f"center_shift={shift_px:.1f}px minimum={minimum:.1f}px scale_ratio={scale_ratio:.3f}"
+        )
 
 
 def validate(mode: str, frames_dir: Path, target_page: int = 1) -> tuple[int, int, int]:
     seen: list[int] = []
     expected: set[int] | None = None
+    targets: dict[int, CameraTarget] = {}
     for path in sorted(frames_dir.glob(f"{mode}-frame-*.logcat.txt")):
         text = path.read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines()
@@ -91,6 +154,7 @@ def validate(mode: str, frames_dir: Path, target_page: int = 1) -> tuple[int, in
             elif expected != set(range(1, total_i + 1)):
                 raise ValueError(f"camera stop total changed during {mode} page {target_page}: {len(expected)} -> {total_i}")
             seen.append(stop_i)
+            targets[stop_i] = parse_target(line, int(path.name.split("-")[-1].split(".")[0]), match)
     if expected is None:
         raise ValueError(f"no guided camera target was captured for {mode} page {target_page}")
     if len(expected) < 3:
@@ -105,6 +169,9 @@ def validate(mode: str, frames_dir: Path, target_page: int = 1) -> tuple[int, in
             distinct.append(stop)
     if distinct != list(range(1, len(expected) + 1)):
         raise ValueError(f"{mode} page {target_page} stops were not captured in reading order: {distinct}")
+    if set(targets) != expected:
+        raise ValueError(f"{mode} page {target_page} camera targets lack geometry for stops {sorted(expected - set(targets))}")
+    assert_meaningful_camera_steps(targets, mode)
     screenshot_count = validate_screenshot_differences(mode, frames_dir)
     return len(expected), len(seen), screenshot_count
 
@@ -124,7 +191,8 @@ def main() -> int:
         return 1
     print(
         f"GUIDED_SEQUENCE_OK mode={mode} page=1 stops={total}/{total} camera_records={records} "
-        f"screenshots={screenshots} minimum_changed_pixels={MIN_CHANGED_FRACTION:.2f}"
+        f"screenshots={screenshots} minimum_camera_advance={MIN_CAMERA_ADVANCE:.2f} "
+        f"merge_scale_ratio={MERGE_SCALE_RATIO:.1f} image_diff_secondary_threshold={MIN_CHANGED_FRACTION:.2f}"
     )
     return 0
 

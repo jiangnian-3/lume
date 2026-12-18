@@ -33,6 +33,7 @@ import com.lume.app.domain.page.PageRect
 import com.lume.app.domain.page.PanelOrder
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
@@ -689,7 +690,12 @@ private fun WebtoonReader(
         val aspect = layout?.aspect ?: vm.aspectOf(item.chapter.id, item.indexInChapter)
         val pageHeight = measuredHeight ?: aspect?.takeIf { it > 0f }?.let { itemWidth / it }
             ?: viewportHeight.toFloat().coerceAtLeast(1f)
-        val detected = layout?.let { preferredWebtoonPanels(it.panelsLeftToRight, it.bands) }.orEmpty()
+        val detected = layout?.let {
+            preferredWebtoonPanels(
+                it.requiredBounds(PanelOrder.LeftToRight),
+                it.requiredBounds(PanelOrder.Vertical),
+            )
+        }.orEmpty()
         val verticalStops = webtoonPanelSequence(detected, pageHeight, viewportHeight.toFloat())
         val readingOrder = if (vm.settings.panelOrder == ReaderSettings.PANELS_LTR) PanelOrder.LeftToRight else PanelOrder.RightToLeft
         return guidedPanelStops(
@@ -698,12 +704,14 @@ private fun WebtoonReader(
             viewportWidthPx = itemWidth,
             viewportHeightPx = viewportHeight.toFloat(),
             order = readingOrder,
+            fitToWidth = true,
         )
     }
 
     suspend fun showGuidedPanel(index: Int, panelIndex: Int, animate: Boolean): Boolean {
         val item = vm.strip.getOrNull(index) as? ReaderStripItem.Page ?: return false
-        val panels = panelsFor(index).ifEmpty { listOf(PageRect.Full) }
+        val panels = panelsFor(index)
+        if (panels.isEmpty()) return false
         val actualPanelIndex = panelIndex.coerceIn(panels.indices)
         val panel = panels[actualPanelIndex]
         guidedCursor = WebtoonPanelCursor(item.key(), actualPanelIndex)
@@ -740,9 +748,11 @@ private fun WebtoonReader(
             viewportHeightPx = viewportH.toFloat(),
         )
         guidedMaskSource = cameraTarget.sourceFrame
+        val targetCenterX = (panel.left + panel.right) * 0.5f * pageWidth
+        val targetCenterY = (panel.top + panel.bottom) * 0.5f * pageHeight
         Log.d(
             "GuidedPanelCamera",
-            "mode=webtoon page=$index stop=${actualPanelIndex + 1}/${panels.size} panel=$panel scale=${cameraTarget.scale} source=${cameraTarget.sourceFrame} screen=${cameraTarget.panelOnScreen} viewport=${viewportW}x${viewportH}",
+            "mode=webtoon page=$index stop=${actualPanelIndex + 1}/${panels.size} panel=$panel required=$panel zoomClass=${cameraTarget.zoomClass.name.lowercase()} center=${targetCenterX},${targetCenterY} scale=${cameraTarget.scale} source=${cameraTarget.sourceFrame} screen=${cameraTarget.panelOnScreen} viewport=${viewportW}x${viewportH}",
         )
         camera.animateCameraTo(
             targetScale = cameraTarget.scale,
@@ -758,8 +768,21 @@ private fun WebtoonReader(
             ?: stripIndexOf(vm.strip, vm.anchor)
         val currentPanels = panelsFor(index)
         val currentPage = vm.strip.getOrNull(index) as? ReaderStripItem.Page
-        if (currentPage == null || currentPanels.isEmpty()) {
+        if (currentPage == null) {
             onEdge(delta > 0)
+            return
+        }
+        if (currentPanels.isEmpty()) {
+            // Analysis failure returns to ordinary continuous webtoon scrolling, not one tiny
+            // zoomed-out camera stop for an entire very tall strip.
+            val viewport = listState.layoutInfo.viewportSize.height.takeIf { it > 0 } ?: containerHeight
+            val canScroll = if (delta > 0) listState.canScrollForward else listState.canScrollBackward
+            if (!canScroll) onEdge(delta > 0)
+            else if (vm.settings.eInk) listState.scrollBy(delta * viewport * 0.84f)
+            else listState.animateScrollBy(
+                delta * viewport * 0.84f,
+                animationSpec = tween(GUIDED_PANEL_CAMERA_ANIMATION_MS, easing = Motion.EmphasizedDecelerate),
+            )
             return
         }
         val currentPanel = cursor?.takeIf { it.key == currentPage.key() }?.panel

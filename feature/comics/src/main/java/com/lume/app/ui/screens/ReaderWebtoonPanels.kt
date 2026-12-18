@@ -9,9 +9,9 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /*
- * Design inspiration only: Mangaka/Kurenai Animated Chapters (GPL-3.0), for gutter-led reading
- * order and composed camera moves; and Leaf Reader, for the panel-camera/fallback architecture.
- * No third-party source is copied here; segmentation and rendering use Lume's own code.
+ * Design inspiration only: Chika's platform-independent planner uses adjacency-aware merges and
+ * a whole-page fallback. Lume keeps its own gutter analysis and camera math; no third-party source
+ * or model is copied or bundled here.
  */
 
 /**
@@ -101,17 +101,50 @@ internal fun fallbackPanelRects(
     }
 }
 
+/** Explicit zoom classes: callers must opt into exceptions with a trusted annotation. */
+internal enum class GuidedPanelZoomClass(val maxScale: Float) {
+    Standard(GUIDED_PANEL_STANDARD_MAX_SCALE),
+    SmallText(GUIDED_PANEL_SMALL_TEXT_MAX_SCALE),
+    SpecialSpread(GUIDED_PANEL_SPECIAL_MAX_SCALE),
+}
+
 /**
- * Keep each detected panel whole. Only an undetected/full-page fallback is divided into screen-height
- * slices; detector-bounded panels, including wide or tall panels, use contain framing instead.
+ * The detector has no OCR, so small panel area is a conservative small-lettering proxy. Only an
+ * unusually wide page with a substantial frame can use the special-spread ceiling.
+ */
+internal fun guidedPanelZoomCap(zoomClass: GuidedPanelZoomClass): Float = zoomClass.maxScale
+
+/** True when the complete transformed required frame stays in the viewport. */
+internal fun requiredFrameContained(
+    frame: CameraRect,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+    toleranceFraction: Float = 0.01f,
+): Boolean {
+    if (!frame.left.isFinite() || !frame.top.isFinite() || !frame.right.isFinite() || !frame.bottom.isFinite() ||
+        !viewportWidthPx.isFinite() || !viewportHeightPx.isFinite() || viewportWidthPx <= 0f || viewportHeightPx <= 0f ||
+        frame.right <= frame.left || frame.bottom <= frame.top
+    ) return false
+    val tolerance = toleranceFraction.coerceIn(0f, 0.01f)
+    val toleranceX = viewportWidthPx * tolerance
+    val toleranceY = viewportHeightPx * tolerance
+    return frame.left >= -toleranceX && frame.top >= -toleranceY &&
+        frame.right <= viewportWidthPx + toleranceX && frame.bottom <= viewportHeightPx + toleranceY
+}
+
+/**
+ * Keep each detected semantic panel whole. A verified, unsegmented full-width strip may use
+ * overlapping screen-height scroll slices; an empty failed analysis is left to normal scrolling.
  */
 internal fun webtoonPanelSequence(
     detected: List<PageRect>,
     pageHeightPx: Float,
     viewportHeightPx: Float,
 ): List<PageRect> {
+    // Empty means analysis failed; leave it empty so the webtoon reader can use ordinary scrolling.
+    if (detected.isEmpty()) return emptyList()
     val ordered = orderedWebtoonPanels(detected)
-    if (ordered.isEmpty()) return fallbackPanelRects(pageHeightPx, viewportHeightPx)
+    if (ordered.isEmpty()) return emptyList()
     if (ordered.size == 1) {
         val panel = ordered.single()
         val wholePage = panel.left <= PANEL_EDGE_TOLERANCE && panel.right >= 1f - PANEL_EDGE_TOLERANCE &&
@@ -128,6 +161,8 @@ internal fun guidedPanelCameraScale(
     pageAspect: Float,
     viewportWidthPx: Float,
     viewportHeightPx: Float,
+    zoomClass: GuidedPanelZoomClass = GuidedPanelZoomClass.Standard,
+    fitToWidth: Boolean = false,
 ): Float? {
     if (!pageAspect.isFinite() || pageAspect <= 0f ||
         !viewportWidthPx.isFinite() || viewportWidthPx <= 0f ||
@@ -135,13 +170,45 @@ internal fun guidedPanelCameraScale(
         !panel.width.isFinite() || !panel.height.isFinite() || panel.width <= 0f || panel.height <= 0f
     ) return null
     val viewportAspect = viewportWidthPx / viewportHeightPx
-    val pageFitScale = min(1f, viewportAspect / pageAspect)
-    if (!pageFitScale.isFinite() || pageFitScale <= 0f) return null
-    val widthFit = viewportAspect / (pageAspect * pageFitScale * panel.width)
-    val heightFit = 1f / (pageFitScale * panel.height)
+    val pageFitScale = if (fitToWidth) 1f else min(1f, viewportAspect / pageAspect)
+    val basePageWidth = if (fitToWidth) viewportWidthPx else pageAspect * pageFitScale * viewportHeightPx
+    val basePageHeight = if (fitToWidth) viewportWidthPx / pageAspect else pageFitScale * viewportHeightPx
+    val widthFit = viewportWidthPx / (basePageWidth * panel.width)
+    val heightFit = viewportHeightPx / (basePageHeight * panel.height)
     val containScale = min(widthFit, heightFit)
     if (!containScale.isFinite() || containScale <= 0f) return null
-    return min(containScale, GUIDED_PANEL_MAX_SCALE) * GUIDED_PANEL_FILL
+    return min(containScale * GUIDED_PANEL_FILL, guidedPanelZoomCap(zoomClass))
+}
+
+internal fun guidedCameraTargetsShouldMerge(
+    a: PageRect,
+    b: PageRect,
+    pageAspect: Float,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+    zoomClassA: GuidedPanelZoomClass = GuidedPanelZoomClass.Standard,
+    zoomClassB: GuidedPanelZoomClass = GuidedPanelZoomClass.Standard,
+    fitToWidth: Boolean = false,
+): Boolean {
+    if (!pageAspect.isFinite() || pageAspect <= 0f ||
+        !viewportWidthPx.isFinite() || viewportWidthPx <= 0f ||
+        !viewportHeightPx.isFinite() || viewportHeightPx <= 0f
+    ) return false
+    val scaleA = guidedPanelCameraScale(a, pageAspect, viewportWidthPx, viewportHeightPx, zoomClassA, fitToWidth) ?: return false
+    val scaleB = guidedPanelCameraScale(b, pageAspect, viewportWidthPx, viewportHeightPx, zoomClassB, fitToWidth) ?: return false
+    val smallerScale = min(scaleA, scaleB)
+    if (!smallerScale.isFinite() || smallerScale <= 0f) return false
+    val scaleRatio = max(scaleA, scaleB) / smallerScale
+    if (!scaleRatio.isFinite() || scaleRatio >= GUIDED_PANEL_MERGE_MAX_SCALE_RATIO) return false
+
+    val viewportAspect = viewportWidthPx / viewportHeightPx
+    val pageFitScale = if (fitToWidth) 1f else min(1f, viewportAspect / pageAspect)
+    val basePageWidth = if (fitToWidth) viewportWidthPx else pageAspect * pageFitScale * viewportHeightPx
+    val basePageHeight = if (fitToWidth) viewportWidthPx / pageAspect else pageFitScale * viewportHeightPx
+    val deltaX = abs((a.left + a.right - b.left - b.right) * 0.5f) * basePageWidth * smallerScale
+    val deltaY = abs((a.top + a.bottom - b.top - b.bottom) * 0.5f) * basePageHeight * smallerScale
+    val centerShiftPx = sqrt(deltaX * deltaX + deltaY * deltaY)
+    return centerShiftPx < GUIDED_PANEL_MIN_VIEWPORT_ADVANCE * min(viewportWidthPx, viewportHeightPx)
 }
 
 /**
@@ -154,6 +221,8 @@ internal fun guidedPanelStops(
     viewportWidthPx: Float,
     viewportHeightPx: Float,
     order: PanelOrder,
+    zoomClass: GuidedPanelZoomClass = GuidedPanelZoomClass.Standard,
+    fitToWidth: Boolean = false,
 ): List<PageRect> {
     val valid = panels.filter {
         it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() &&
@@ -170,30 +239,14 @@ internal fun guidedPanelStops(
         PanelOrder.Vertical, PanelOrder.LeftToRight -> rows.flatten()
         PanelOrder.RightToLeft -> rows.flatMap { row -> row.sortedByDescending { it.left } }
     }
-    val viewportAspect = viewportWidthPx / viewportHeightPx
-
     // Estimate target zoom at the base scale used to fit the page inside its viewport.
-    fun cameraScale(panel: PageRect): Float =
-        guidedPanelCameraScale(panel, pageAspect, viewportWidthPx, viewportHeightPx) ?: 0f
-
-    fun nearlySameCamera(a: PageRect, b: PageRect): Boolean {
-        val scaleA = cameraScale(a)
-        val scaleB = cameraScale(b)
-        val smallerScale = min(scaleA, scaleB)
-        if (!smallerScale.isFinite() || smallerScale <= 0f) return false
-        val scaleRatio = max(scaleA, scaleB) / smallerScale
-        if (!scaleRatio.isFinite() || scaleRatio > GUIDED_PANEL_MERGE_MAX_SCALE_RATIO) return false
-
-        val pageFitScale = min(1f, viewportAspect / pageAspect)
-        val deltaX = abs((a.left + a.right - b.left - b.right) * 0.5f * pageAspect * pageFitScale * smallerScale / viewportAspect)
-        val deltaY = abs((a.top + a.bottom - b.top - b.bottom) * 0.5f * pageFitScale * smallerScale)
-        return sqrt(deltaX * deltaX + deltaY * deltaY) < GUIDED_PANEL_MIN_VIEWPORT_ADVANCE
-    }
-
     val result = ArrayList<PageRect>(ordered.size)
     for (panel in ordered) {
         var merged = panel
-        while (result.isNotEmpty() && nearlySameCamera(result.last(), merged)) {
+        while (result.isNotEmpty() && guidedCameraTargetsShouldMerge(
+                result.last(), merged, pageAspect, viewportWidthPx, viewportHeightPx, zoomClass, zoomClass, fitToWidth,
+            )
+        ) {
             val previous = result.removeAt(result.lastIndex)
             merged = PageRect(
                 left = min(previous.left, merged.left),
@@ -241,6 +294,7 @@ internal fun guidedPanelScale(
     pageHeightPx: Float,
     viewportWidthPx: Float,
     viewportHeightPx: Float,
+    zoomClass: GuidedPanelZoomClass = GuidedPanelZoomClass.Standard,
 ): Float {
     if (!pageWidthPx.isFinite() || !pageHeightPx.isFinite() || pageWidthPx <= 0f || pageHeightPx <= 0f ||
         !viewportWidthPx.isFinite() || !viewportHeightPx.isFinite() || viewportWidthPx <= 0f || viewportHeightPx <= 0f ||
@@ -250,8 +304,7 @@ internal fun guidedPanelScale(
     val heightFit = viewportHeightPx / (pageHeightPx * panel.height).coerceAtLeast(1f)
     val containScale = min(widthFit, heightFit)
     if (!containScale.isFinite() || containScale <= 0f) return 1f
-    return (min(containScale, GUIDED_PANEL_MAX_SCALE) * GUIDED_PANEL_FILL)
-        .coerceAtLeast(GUIDED_PANEL_MIN_SCALE)
+    return min(containScale * GUIDED_PANEL_FILL, guidedPanelZoomCap(zoomClass))
 }
 
 /** A pixel-space rectangle used by the guided camera and its hard viewport mask. */
@@ -269,6 +322,7 @@ internal data class GuidedPanelCamera(
     val offset: CameraOffset,
     val sourceFrame: CameraRect,
     val panelOnScreen: CameraRect,
+    val zoomClass: GuidedPanelZoomClass,
 )
 
 /** Transform a rectangle through the same centre-origin layer as [ReaderZoomState]. */
@@ -300,8 +354,9 @@ internal fun guidedPanelCamera(
     pageHeightPx: Float,
     viewportWidthPx: Float,
     viewportHeightPx: Float,
+    zoomClass: GuidedPanelZoomClass = GuidedPanelZoomClass.Standard,
 ): GuidedPanelCamera {
-    val scale = guidedPanelScale(panel, pageWidthPx, pageHeightPx, viewportWidthPx, viewportHeightPx)
+    val scale = guidedPanelScale(panel, pageWidthPx, pageHeightPx, viewportWidthPx, viewportHeightPx, zoomClass)
     val source = CameraRect(
         pageLeftPx + panel.left * pageWidthPx,
         pageTopPx + panel.top * pageHeightPx,
@@ -332,6 +387,7 @@ internal fun guidedPanelCamera(
         offset = offset,
         sourceFrame = source,
         panelOnScreen = transformCameraRect(source, scale, offset, viewportWidthPx, viewportHeightPx),
+        zoomClass = zoomClass,
     )
 }
 
@@ -359,9 +415,13 @@ private const val WEBTOON_PANEL_OVERLAP = 0.12f
 private const val PANEL_ROW_TOP_TOLERANCE = 0.08f
 private const val PANEL_EDGE_TOLERANCE = 0.02f
 private const val WEBTOON_FULL_WIDTH_FRACTION = 0.92f
-/** Leave a visible safety margin around the complete selected panel. */
+/** Leave a 3% safety margin after contain-fitting the complete required frame. */
 private const val GUIDED_PANEL_FILL = 0.94f
-internal const val GUIDED_PANEL_MIN_SCALE = 0.01f
-internal const val GUIDED_PANEL_MAX_SCALE = 2.5f
+internal const val GUIDED_PANEL_MIN_SCALE = 0.0001f
+internal const val GUIDED_PANEL_STANDARD_MAX_SCALE = 1.5f
+internal const val GUIDED_PANEL_SMALL_TEXT_MAX_SCALE = 2f
+internal const val GUIDED_PANEL_SPECIAL_MAX_SCALE = 2.5f
+/** Compatibility ceiling for a special spread; ordinary panels use the 1.5x class cap. */
+internal const val GUIDED_PANEL_MAX_SCALE = GUIDED_PANEL_SPECIAL_MAX_SCALE
 internal const val GUIDED_PANEL_MIN_VIEWPORT_ADVANCE = 0.25f
 private const val GUIDED_PANEL_MERGE_MAX_SCALE_RATIO = 1.2f

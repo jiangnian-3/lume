@@ -10,6 +10,7 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.size.Scale
 import coil3.toBitmap
+import com.lume.app.domain.page.AnalysisTuning
 import com.lume.app.domain.pageData
 import com.lume.app.domain.page.LumaGrid
 import com.lume.app.domain.page.PageAnalysis
@@ -24,9 +25,14 @@ data class PageLayout(
     val aspect: Float,
     /** The content inside a plain border; null when there is no border worth cropping. */
     val contentBounds: PageRect?,
+    /**
+     * Conservative visible bounds for guided camera stops. These include the detected panel and
+     * connected gutter overflow (including bubble tails and overhanging lettering); when two such
+     * bounds overlap, keep them as one required frame rather than risk splitting shared dialogue.
+     */
     val panelsLeftToRight: List<PageRect>,
     val panelsRightToLeft: List<PageRect>,
-    /** Horizontal bands only (webtoon strips). */
+    /** Horizontal row bounds expanded by the same required panel content (webtoon order). */
     val bands: List<PageRect>,
 ) {
     fun panels(order: PanelOrder): List<PageRect> = when (order) {
@@ -34,6 +40,9 @@ data class PageLayout(
         PanelOrder.RightToLeft -> panelsRightToLeft
         PanelOrder.Vertical -> bands
     }
+
+    /** Bounds used as a hard camera target: panel art plus connected gutter overflow. */
+    fun requiredBounds(order: PanelOrder): List<PageRect> = panels(order)
 
     /** The panel holding a saved spot at [y], for bookmark thumbnails; see [PageAnalysis.spotPanel]. */
     fun spotPanel(y: Float): PageRect? = PageAnalysis.spotPanel(panelsLeftToRight, bands, aspect, y)
@@ -81,14 +90,51 @@ class PageAnalyzer(
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         val grid = LumaGrid.fromArgb(pixels, w, h)
+        val guidedTuning = AnalysisTuning(overflowMargin = 0.75f, minOverflowMargin = 0.05f)
+        val leftToRight = PageAnalysis.panels(grid, PanelOrder.LeftToRight, guidedTuning)
+        val rightToLeft = PageAnalysis.panels(grid, PanelOrder.RightToLeft, guidedTuning)
+        val rawBands = PageAnalysis.panels(grid, PanelOrder.Vertical)
         return PageLayout(
             aspect = w.toFloat() / h,
             contentBounds = PageAnalysis.contentBounds(grid),
-            panelsLeftToRight = PageAnalysis.panels(grid, PanelOrder.LeftToRight),
-            panelsRightToLeft = PageAnalysis.panels(grid, PanelOrder.RightToLeft),
-            bands = PageAnalysis.panels(grid, PanelOrder.Vertical),
+            panelsLeftToRight = mergeOverlappingRequiredBounds(leftToRight),
+            panelsRightToLeft = mergeOverlappingRequiredBounds(rightToLeft),
+            bands = overflowAwareBands(rawBands, leftToRight),
         )
     }
+
+    private fun overflowAwareBands(rawBands: List<PageRect>, panels: List<PageRect>): List<PageRect> {
+        val expanded = rawBands.map { band ->
+            panels.asSequence()
+                .filter { it.top < band.bottom && it.bottom > band.top }
+                .fold(band) { current, panel -> current.union(panel) }
+        }
+        return mergeOverlappingRequiredBounds(expanded)
+    }
+
+    /** Any intersecting adjacent overflow bounds may describe one speech balloon crossing a gutter. */
+    private fun mergeOverlappingRequiredBounds(rectangles: List<PageRect>): List<PageRect> {
+        val merged = ArrayList<PageRect>(rectangles.size)
+        for (candidate in rectangles) {
+            val previous = merged.lastOrNull()
+            if (previous != null && previous.overlaps(candidate)) {
+                merged[merged.lastIndex] = previous.union(candidate)
+            } else {
+                merged += candidate
+            }
+        }
+        return merged
+    }
+
+    private fun PageRect.overlaps(other: PageRect): Boolean =
+        left < other.right && right > other.left && top < other.bottom && bottom > other.top
+
+    private fun PageRect.union(other: PageRect): PageRect = PageRect(
+        left = minOf(left, other.left),
+        top = minOf(top, other.top),
+        right = maxOf(right, other.right),
+        bottom = maxOf(bottom, other.bottom),
+    )
 
     private companion object {
         const val GRID_PX = 400
