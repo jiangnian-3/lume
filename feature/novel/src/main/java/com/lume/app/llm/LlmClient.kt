@@ -338,7 +338,7 @@ class LlmClient(
         val request = Request.Builder().url("${config.baseUrl}/models").get().auth().build()
         val primaryError: ServiceHttpException? = try {
             quick.newCall(request).execute().use { response ->
-                val body = response.body.string()
+                val body = response.body?.string().orEmpty()
                 if (response.isSuccessful) {
                     val parsed = parseModels(body)
                     if (parsed.isNotEmpty() || config.preset != LlmPreset.Gemini) return@withContext parsed
@@ -362,7 +362,7 @@ class LlmClient(
                 .build()
             val fallback = runCatching {
                 quick.newCall(nativeReq).execute().use { response ->
-                    val body = response.body.string()
+                    val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) throw llmError(response.code, body)
                     parseModels(body)
                 }
@@ -375,7 +375,7 @@ class LlmClient(
             val tagsReq = Request.Builder().url(tagsUrl).get().auth().build()
             val fallback = runCatching {
                 quick.newCall(tagsReq).execute().use { response ->
-                    val body = response.body.string()
+                    val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) return@runCatching null
                     parseModels(body)
                 }
@@ -391,7 +391,7 @@ class LlmClient(
         val request = Request.Builder().url("${config.baseUrl}/key").get().auth().build()
         val quick = http.newBuilder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).callTimeout(45, TimeUnit.SECONDS).build()
         quick.newCall(request).execute().use { response ->
-            val body = response.body.string()
+            val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw llmError(response.code, body)
             parseOpenRouterKey(body)
         }
@@ -404,7 +404,7 @@ class LlmClient(
             .auth()
             .build()
         http.newCall(request).execute().use { response ->
-            val text = response.body.string()
+            val text = response.body?.string().orEmpty()
             if (response.code == 400 || response.code == 422) {
                 refusedParams(body, text).takeIf { it.isNotEmpty() }?.let { throw ParamsRefused(it) }
             }

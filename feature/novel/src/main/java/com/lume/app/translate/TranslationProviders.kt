@@ -107,7 +107,7 @@ class GoogleProvider(private val http: OkHttpClient) : TranslationProvider {
             http.newCall(request).execute().use { response ->
                 if (response.code == 429) throw IOException("Google is limiting requests right now; try again later or pick another engine")
                 if (!response.isSuccessful) throw IOException("Google Translate: HTTP ${response.code}")
-                val translated = parseGoogle(response.body.string())
+                val translated = parseGoogle(response.body?.string().orEmpty())
                 if (translated.size != batch.size) throw IOException("Google Translate answered ${translated.size} of ${batch.size} paragraphs")
                 out += translated
             }
@@ -130,7 +130,7 @@ class DeepLProvider(private val http: OkHttpClient, private val key: String) : T
                 .build()
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw deeplError(response.code)
-                val translated = parseDeepL(response.body.string())
+                val translated = parseDeepL(response.body?.string().orEmpty())
                 if (translated.size != batch.size) throw IOException("DeepL answered ${translated.size} of ${batch.size} paragraphs")
                 out += translated
             }
@@ -161,7 +161,7 @@ suspend fun deeplUsage(http: OkHttpClient, key: String): DeepLUsage = withContex
         .build()
     http.newCall(request).execute().use { response ->
         if (!response.isSuccessful) throw deeplError(response.code)
-        parseDeepLUsage(response.body.string())
+        parseDeepLUsage(response.body?.string().orEmpty())
     }
 }
 

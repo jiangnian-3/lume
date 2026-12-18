@@ -2005,4 +2005,33 @@
     <!-- Унификация интерфейса -->
     <string name="action_more_short">Ещё</string>
     <string name="library_more_actions_title">Действия с выбранным</string>
+
+    <!-- Catalogue sections and source line selection -->
+    <string name="sources_import_by_file">Импорт JSON-пака из файла</string>
+    <string name="generic_setting_base_url">Базовый URL / зеркало</string>
+    <string name="baozi_region">Регион</string>
+    <string name="source_settings_save_failed">Не удалось сохранить настройки. Предыдущие настройки оставлены без изменений.</string>
+    <string name="pica_username_email">Имя пользователя или электронная почта</string>
+    <string name="pica_password_keep">Оставьте пустым, чтобы сохранить пароль.</string>
+    <string name="source_line_long_press_hint">Нажмите и удерживайте источник, чтобы проверить настроенные линии. Проверяются доступные линии всех источников; если нет действующего выбора, сохраняется самая быстрая доступная.</string>
+    <string name="source_line_dialog_title">Линии · %1$s</string>
+    <string name="source_line_dialog_hint">Короткая проверка HTTPS выполняется без данных для входа. Быстрый ответ подтверждает только доступность хоста, но не гарантирует работу каталога.</string>
+    <string name="source_line_auto_testing">Проверка настроенных линий всех источников…</string>
+    <string name="source_line_tested_summary">У %1$d из %2$d источников с настроенными линиями есть доступная линия.</string>
+    <string name="source_line_status_ok">HTTP %1$d · %2$d мс</string>
+    <string name="source_line_status_failed">Недоступно · %1$s</string>
+    <string name="source_line_selected">Используется</string>
+    <string name="source_line_probe_none">Для этого источника не настроены линии.</string>
+    <string name="source_line_select_failed">Не удалось сохранить выбор линии.</string>
+    <string name="source_section_recommendations">Рекомендации</string>
+    <string name="source_section_ranking">Рейтинги</string>
+    <string name="source_section_serializations">Серии</string>
+    <string name="source_ranking_audience">Аудитория</string>
+    <string name="source_audience_male">Мужчины</string>
+    <string name="source_audience_female">Женщины</string>
+    <string name="source_ranking_period">Период</string>
+    <string name="source_ranking_day">Сегодня</string>
+    <string name="source_ranking_week">На этой неделе</string>
+    <string name="source_ranking_month">В этом месяце</string>
+    <string name="source_ranking_total">За всё время</string>
 </resources>

@@ -203,7 +203,7 @@ class ReaderWebtoonPanelsTest {
         val specialPanel = PageRect(0.1f, 0.1f, 0.2f, 0.2f)
         assertEquals(2.5f, guidedPanelZoomCap(GuidedPanelZoomClass.SpecialSpread), 0f)
         assertEquals(
-            2.5f * GUIDED_PANEL_FILL,
+            2.5f * 0.94f,
             guidedPanelScale(specialPanel, 1_000f, 1_000f, 1_000f, 1_000f, GuidedPanelZoomClass.SpecialSpread),
             0.001f,
         )
