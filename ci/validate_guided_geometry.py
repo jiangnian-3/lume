@@ -18,11 +18,18 @@ WEBTOON = re.compile(
     rf" viewport=({NUMBER})x({NUMBER})"
 )
 SCALE = re.compile(rf"\bscale=({NUMBER})\b")
+REQUIRED = re.compile(
+    rf"\brequired=PageRect\(left=({NUMBER}), top=({NUMBER}), right=({NUMBER}), bottom=({NUMBER})\)"
+)
+ZOOM_CLASS = re.compile(r"\bzoomClass=(standard|smalltext|specialspread)\b")
+SOURCE = re.compile(
+    rf"\bsource=CameraRect\(left=({NUMBER}), top=({NUMBER}), right=({NUMBER}), bottom=({NUMBER})\)"
+)
 
-# GUIDED_PANEL_MAX_SCALE (2.5) times the 0.94 safety fill. A small numeric
-# tolerance covers float formatting only; it must not mask a real zoom regression.
-MAX_AUTOMATIC_ZOOM = 2.5 * 0.94 + 0.015
-FRAME_FRACTION_LIMIT = 0.96
+# Camera zoom caps are independent from the 0.94 frame-fill safety boundary.
+ZOOM_LIMITS = {"standard": 1.5, "smalltext": 2.0, "specialspread": 2.5}
+ZOOM_TOLERANCE = 0.015
+FRAME_FRACTION_LIMIT = 0.95
 
 
 def last(lines: list[str], marker: str) -> str | None:
@@ -51,6 +58,13 @@ def check(mode: str, log_path: Path, tag: str) -> tuple[float, float, float, flo
         if match is None:
             raise ValueError(f"cannot parse paged panel geometry: {spotlight}")
         page_left, page_top, page_right, page_bottom, left_f, top_f, right_f, bottom_f, width, height = map(float, match.groups())
+        required_match = REQUIRED.search(camera)
+        if required_match is None:
+            raise ValueError(f"paged camera has no required rect: {camera}")
+        required = tuple(map(float, required_match.groups()))
+        hole = (left_f, top_f, right_f, bottom_f)
+        if any(abs(a - b) > 0.0001 for a, b in zip(required, hole)):
+            raise ValueError(f"paged spotlight aperture differs from required rect: required={required} hole={hole}")
         left = page_left + (page_right - page_left) * left_f
         top = page_top + (page_bottom - page_top) * top_f
         right = page_left + (page_right - page_left) * right_f
@@ -63,23 +77,50 @@ def check(mode: str, log_path: Path, tag: str) -> tuple[float, float, float, flo
         if match is None:
             raise ValueError(f"cannot parse webtoon panel geometry: {camera}")
         left, top, right, bottom, width, height = map(float, match.groups())
+        required_match = REQUIRED.search(camera)
+        source_match = SOURCE.search(camera)
+        if required_match is None or source_match is None:
+            raise ValueError(f"webtoon camera lacks required/source bounds: {camera}")
+        required = tuple(map(float, required_match.groups()))
+        source = tuple(map(float, source_match.groups()))
+        source_left, source_top, source_right, source_bottom = source
+        if source_right <= source_left or source_bottom <= source_top:
+            raise ValueError(f"empty required source frame: {source}")
     else:
         raise ValueError(f"unknown mode {mode!r}")
+
+    req_left, req_top, req_right, req_bottom = required
+    if req_left < -0.01 or req_top < -0.01 or req_right > 1.01 or req_bottom > 1.01 or req_right <= req_left or req_bottom <= req_top:
+        raise ValueError(f"invalid required rect fractions: {required}")
 
     scale_match = SCALE.search(camera)
     if scale_match is None:
         raise ValueError(f"camera record has no target scale for zoom-cap validation: {camera}")
     scale = float(scale_match.group(1))
+    class_match = ZOOM_CLASS.search(camera)
+    if class_match is None:
+        raise ValueError(f"camera record has no zoom class: {camera}")
+    zoom_class = class_match.group(1)
+    scale_limit = ZOOM_LIMITS[zoom_class] + ZOOM_TOLERANCE
 
     values = (left, top, right, bottom, width, height, scale)
     if not all(math.isfinite(value) for value in values):
         raise ValueError(f"non-finite panel geometry or scale: {values}")
     if width <= 0 or height <= 0 or right <= left or bottom <= top:
         raise ValueError(f"empty panel geometry: {values}")
-    if scale <= 0 or scale > MAX_AUTOMATIC_ZOOM:
+    if scale <= 0 or scale > scale_limit:
         raise ValueError(
-            f"automatic zoom {scale:.3f}x exceeds the safe cap {MAX_AUTOMATIC_ZOOM:.3f}x"
+            f"automatic {zoom_class} zoom {scale:.3f}x exceeds its safe cap {scale_limit:.3f}x"
         )
+    if mode == "webtoon":
+        source_width = source_right - source_left
+        source_height = source_bottom - source_top
+        if (
+            abs((right - left) - source_width * scale) > max(2.0, source_width * scale * 0.02)
+            or abs((bottom - top) - source_height * scale) > max(2.0, source_height * scale * 0.02)
+        ):
+            raise ValueError("screen frame does not preserve the complete required source frame")
+
 
     center_x = abs((left + right) / 2 - width / 2)
     center_y = abs((top + bottom) / 2 - height / 2)

@@ -107,7 +107,7 @@ private class ReaderZoomState : ReaderZoom {
             androidx.compose.animation.core.animate(
                 initialValue = 0f,
                 targetValue = 1f,
-                animationSpec = tween(if (animate) 850 else 0, easing = Motion.EmphasizedDecelerate),
+                animationSpec = tween(if (animate) GUIDED_PANEL_CAMERA_ANIMATION_MS else 0, easing = Motion.EmphasizedDecelerate),
             ) { fraction, _ ->
                 scale = fromScale + (toScale - fromScale) * fraction
                 offset = fromOffset + (toOffset - fromOffset) * fraction

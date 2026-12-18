@@ -48,8 +48,8 @@ import me.saket.telephoto.zoomable.spatial.CoordinateSpace
 import me.saket.telephoto.zoomable.spatial.SpatialOffset
 import kotlin.coroutines.cancellation.CancellationException
 
-// Guided camera transitions share the reader's established 850 ms emphasized-decelerate motion.
-private const val GUIDED_PANEL_CAMERA_ANIMATION_MS = 850
+// Guided camera moves use a short decelerating tween; the easing stays monotone (no spring overshoot).
+internal const val GUIDED_PANEL_CAMERA_ANIMATION_MS = 220
 
 /** Guided view on one strip item: the panel shown (index in reading order) and its rectangle. */
 private data class PanelStep(val panel: Int, val rect: PageRect)
@@ -290,7 +290,7 @@ private suspend fun stepPanel(
     // Panel order is the reader's choice, apart from the page-turn direction.
     val order = if (vm.settings.panelOrder == ReaderSettings.PANELS_LTR) PanelOrder.LeftToRight else PanelOrder.RightToLeft
     val layout = analyzer.cached(item.page.imageUrl) ?: return false
-    val panels = layout.panels(order)
+    val panels = layout.requiredBounds(order)
     if (panels.size <= 1) return false
     val viewport = zoom.coordinateSystem.viewportSize
     val content = zoom.contentTransformation.contentSize
@@ -323,9 +323,12 @@ private suspend fun stepPanel(
             } else {
                 null
             }
+            val zoomClass = GuidedPanelZoomClass.Standard
+            val targetCenterX = (panel.left + panel.right) * 0.5f * content.width
+            val targetCenterY = (panel.top + panel.bottom) * 0.5f * content.height
             Log.d(
                 "GuidedPanelCamera",
-                "mode=paged page=$index stop=${next + 1}/${stops.size} panel=$panel scale=${move.first} currentScale=${transformation.scale.scaleX} panOnly=${panDelta != null} content=$content viewport=$viewport",
+                "mode=paged page=$index stop=${next + 1}/${stops.size} panel=$panel required=$panel zoomClass=${zoomClass.name.lowercase()} center=${targetCenterX},${targetCenterY} scale=${move.first} currentScale=${transformation.scale.scaleX} panOnly=${panDelta != null} content=$content viewport=$viewport",
             )
             if (panDelta != null) {
                 if (animate) {

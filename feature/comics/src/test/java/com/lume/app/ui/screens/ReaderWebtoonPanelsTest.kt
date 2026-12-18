@@ -8,7 +8,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.max
-import kotlin.math.min
 
 class ReaderWebtoonPanelsTest {
     @Test
@@ -101,12 +100,17 @@ class ReaderWebtoonPanelsTest {
     }
 
     @Test
-    fun noDetectedPanelsUsesOverlappingScreenHeightFallbackWithoutGaps() {
-        val panels = webtoonPanelSequence(emptyList(), pageHeightPx = 4_000f, viewportHeightPx = 1_000f)
-        assertTrue(panels.size > 3)
-        assertEquals(0f, panels.first().top, 0f)
-        assertEquals(1f, panels.last().bottom, 0f)
-        panels.zipWithNext().forEach { (a, b) ->
+    fun noDetectedPanelsReturnToNormalScrollInsteadOfInventingCameraSlices() {
+        assertEquals(
+            "analysis failure must not fabricate semantic camera cuts",
+            emptyList<PageRect>(),
+            webtoonPanelSequence(emptyList(), pageHeightPx = 4_000f, viewportHeightPx = 1_000f),
+        )
+        val knownUnsegmentedStrip = webtoonPanelSequence(listOf(PageRect.Full), pageHeightPx = 4_000f, viewportHeightPx = 1_000f)
+        assertTrue("a valid full-width strip may use conservative overlapping scroll slices", knownUnsegmentedStrip.size > 1)
+        assertEquals(0f, knownUnsegmentedStrip.first().top, 0f)
+        assertEquals(1f, knownUnsegmentedStrip.last().bottom, 0f)
+        knownUnsegmentedStrip.zipWithNext().forEach { (a, b) ->
             assertTrue("fallback slices must overlap", b.top < a.bottom)
             assertTrue("fallback slices must move forward", b.top > a.top)
         }
@@ -178,30 +182,66 @@ class ReaderWebtoonPanelsTest {
     }
 
     @Test
-    fun guidedCameraEnlargesSmallPanelsAndCanContainAWholeTallPage() {
-        val small = guidedPanelScale(
-            PageRect(0.2f, 0.1f, 0.8f, 0.25f),
+    fun ordinarySmallPanelsUseFifteenHundredthTargetAndDocumentedExceptionsAreCapped() {
+        val smallTextPanel = PageRect(0.3f, 0.1f, 0.7f, 0.22f)
+        val smallText = guidedPanelScale(
+            smallTextPanel,
             pageWidthPx = 1_000f,
             pageHeightPx = 2_000f,
             viewportWidthPx = 1_000f,
             viewportHeightPx = 1_000f,
+            zoomClass = GuidedPanelZoomClass.SmallText,
         )
-        assertTrue("a small panel should be enlarged", small > 1.2f)
+        assertEquals(2f, guidedPanelZoomCap(GuidedPanelZoomClass.SmallText), 0f)
+        assertEquals(2f, smallText, 0.001f)
+
+        val standardPanel = PageRect(0.2f, 0.1f, 0.5f, 0.4f)
+        assertEquals(1.5f, guidedPanelZoomCap(GuidedPanelZoomClass.Standard), 0f)
+        assertEquals(1.5f, guidedPanelScale(standardPanel, 1_000f, 2_000f, 1_000f, 1_000f), 0.001f)
+        assertEquals(0.47f, guidedPanelScale(PageRect.Full, 1_000f, 2_000f, 1_000f, 1_000f), 0.001f)
+
+        val specialPanel = PageRect(0.1f, 0.1f, 0.2f, 0.2f)
+        assertEquals(2.5f, guidedPanelZoomCap(GuidedPanelZoomClass.SpecialSpread), 0f)
         assertEquals(
-            0.47f,
-            guidedPanelScale(PageRect.Full, 1_000f, 2_000f, 1_000f, 1_000f),
+            2.5f * GUIDED_PANEL_FILL,
+            guidedPanelScale(specialPanel, 1_000f, 1_000f, 1_000f, 1_000f, GuidedPanelZoomClass.SpecialSpread),
             0.001f,
         )
-        val resetToWholePage = guidedPanelScale(PageRect.Full, 1_200f, 1_907f, 320f, 460f)
-        assertTrue("page reset must restore the fitted whole page, not minZoom", resetToWholePage > GUIDED_PANEL_MIN_SCALE)
-        assertEquals(0.94f * min(320f / 1_200f, 460f / 1_907f), resetToWholePage, 0.001f)
-        assertTrue("automatic zoom must not exceed its cap", small <= GUIDED_PANEL_MAX_SCALE * 0.94f + 0.001f)
     }
 
     @Test
-    fun panelStopScaleMatchesTheContainScaleAtThePageFitBaseline() {
-        assertEquals(0.94f, guidedPanelCameraScale(PageRect.Full, 0.63f, 917f, 1_840f)!!, 0.001f)
-        assertEquals(0.94f, guidedPanelCameraScale(PageRect.Full, 0.4f, 917f, 1_840f)!!, 0.001f)
+    fun mergeThresholdUsesShortViewportAndStrictScaleRatio() {
+        val viewportWidth = 400f
+        val viewportHeight = 800f
+        val pageAspect = 0.5f
+        val scale = guidedPanelCameraScale(PageRect(0.1f, 0.1f, 0.4f, 0.4f), pageAspect, viewportWidth, viewportHeight)!!
+        val fitPageWidth = pageAspect * viewportHeight
+        val shiftFor = { pixels: Float -> pixels / (fitPageWidth * scale) }
+        val first = PageRect(0.1f, 0.1f, 0.4f, 0.4f)
+        val under = PageRect(first.left + shiftFor(99f), first.top, first.right + shiftFor(99f), first.bottom)
+        val over = PageRect(first.left + shiftFor(101f), first.top, first.right + shiftFor(101f), first.bottom)
+        assertTrue("99 px is below one quarter of the 400 px short viewport", guidedCameraTargetsShouldMerge(first, under, pageAspect, viewportWidth, viewportHeight))
+        assertTrue("101 px is over one quarter of the 400 px short viewport", !guidedCameraTargetsShouldMerge(first, over, pageAspect, viewportWidth, viewportHeight))
+
+        val ratioBase = PageRect(0.1f, 0.2f, 0.3f, 0.8f)
+        val exactRatio = PageRect(0.1f, 0.124f, 0.3f, 0.876f)
+        assertTrue("exactly 1.2x is not below the strict threshold", !guidedCameraTargetsShouldMerge(ratioBase, exactRatio, pageAspect, viewportWidth, viewportHeight))
+    }
+
+    @Test
+    fun requiredPanelFrameRemainsCompletelyInsideViewport() {
+        val required = PageRect(0.08f, 0.12f, 0.92f, 0.88f)
+        val camera = guidedPanelCamera(
+            panel = required,
+            pageLeftPx = 0f,
+            pageTopPx = 0f,
+            pageWidthPx = 1_000f,
+            pageHeightPx = 1_600f,
+            viewportWidthPx = 400f,
+            viewportHeightPx = 800f,
+        )
+        assertTrue(requiredFrameContained(camera.panelOnScreen, 400f, 800f, toleranceFraction = 0f))
+        assertTrue(camera.panelOnScreen.width / 400f <= 0.94f + 0.001f)
     }
 
     @Test
@@ -277,17 +317,16 @@ class ReaderWebtoonPanelsTest {
         assertTrue(sequence[0].left < sequence[1].left)
         assertTrue(sequence[2].top < sequence[3].top && sequence[3].top < sequence[4].top)
 
-        // The five stops come from the real 400x635 Baozi fixture; check their camera placement
-        // as well as ordering. Frames stay centered; only a small crop is allowed for nearly
-        // viewport-shaped panels, while wider panels are contained rather than losing text.
+        val required = realBaoziPage3RequiredRects()
+        assertEquals("manual panel + dialogue annotations are a separate camera input", panels.size, required.size)
         val viewportWidth = 917f
         val viewportHeight = 1_840f
         val pageWidth = viewportWidth
         val pageHeight = pageWidth / (400f / 635f)
-        panels.forEachIndexed { index, panel ->
-            val pageTop = viewportHeight / 2f - panelProgress(panel) * pageHeight
+        required.forEachIndexed { index, requiredRect ->
+            val pageTop = viewportHeight / 2f - panelProgress(requiredRect) * pageHeight
             val camera = guidedPanelCamera(
-                panel = panel,
+                panel = requiredRect,
                 pageLeftPx = 0f,
                 pageTopPx = pageTop,
                 pageWidthPx = pageWidth,
@@ -304,15 +343,11 @@ class ReaderWebtoonPanelsTest {
             assertEquals(viewportWidth / 2f, (frame.left + frame.right) / 2f, 0.01f)
             assertEquals(viewportHeight / 2f, (frame.top + frame.bottom) / 2f, 0.01f)
             assertTrue(
-                "sample panel $index stays completely visible with a safety margin",
-                frame.left >= 0f && frame.top >= 0f && frame.right <= viewportWidth && frame.bottom <= viewportHeight,
+                "manual required frame $index, including its associated dialogue/effects, stays wholly visible",
+                requiredFrameContained(frame, viewportWidth, viewportHeight, toleranceFraction = 0f),
             )
-            assertTrue(
-                "sample panel $index stays below the viewport zoom/fill cap",
-                max(frame.width / viewportWidth, frame.height / viewportHeight) <= 0.94f + 0.003f,
-            )
-
-            panels.forEachIndexed { otherIndex, other ->
+            assertTrue("manual required frame $index stays below the 94% fill target", max(frame.width / viewportWidth, frame.height / viewportHeight) <= 0.94f + 0.003f)
+            required.forEachIndexed { otherIndex, other ->
                 if (otherIndex != index) {
                     val otherOnScreen = transformCameraRect(
                         CameraRect(
@@ -326,12 +361,76 @@ class ReaderWebtoonPanelsTest {
                         viewportWidth,
                         viewportHeight,
                     )
+                    val frame = camera.panelOnScreen
                     val overlaps = otherOnScreen.left < frame.right && otherOnScreen.right > frame.left &&
                         otherOnScreen.top < frame.bottom && otherOnScreen.bottom > frame.top
-                    assertTrue("sample neighbor $otherIndex must not leak into panel $index", !overlaps)
+                    assertTrue("manual neighbor $otherIndex must not leak into required frame $index", !overlaps)
                 }
             }
         }
+    }
+
+    @Test
+    fun dialogueOverflowRectIsUnionedBeforeCameraFraming() {
+        val panel = PageRect(0.05f, 0.1f, 0.95f, 0.46f)
+        val dialogue = PageRect(0.62f, 0.38f, 0.96f, 0.55f)
+        val required = PageRect(
+            left = minOf(panel.left, dialogue.left),
+            top = minOf(panel.top, dialogue.top),
+            right = max(panel.right, dialogue.right),
+            bottom = max(panel.bottom, dialogue.bottom),
+        )
+        assertEquals("the required frame includes the gutter-overflow dialogue", 0.55f, required.bottom, 0f)
+        val camera = guidedPanelCamera(
+            panel = required,
+            pageLeftPx = 0f,
+            pageTopPx = 0f,
+            pageWidthPx = 1_000f,
+            pageHeightPx = 1_000f,
+            viewportWidthPx = 400f,
+            viewportHeightPx = 800f,
+        )
+        assertTrue(requiredFrameContained(camera.panelOnScreen, 400f, 800f, toleranceFraction = 0f))
+    }
+
+    @Test
+    fun realBaoziManualRequiredBoundsIncludeItsDialogueAndEffects() {
+        val annotations = realBaoziPage3RequiredRects()
+        assertEquals(5, annotations.size)
+        val viewportWidth = 917f
+        val viewportHeight = 1_840f
+        val pageWidth = viewportWidth
+        val pageHeight = pageWidth / (400f / 635f)
+        annotations.forEachIndexed { index, required ->
+            val pageTop = viewportHeight / 2f - panelProgress(required) * pageHeight
+            val camera = guidedPanelCamera(
+                panel = required,
+                pageLeftPx = 0f,
+                pageTopPx = pageTop,
+                pageWidthPx = pageWidth,
+                pageHeightPx = pageHeight,
+                viewportWidthPx = viewportWidth,
+                viewportHeightPx = viewportHeight,
+            )
+            assertTrue(
+                "independent required annotation $index stays visible",
+                requiredFrameContained(camera.panelOnScreen, viewportWidth, viewportHeight, toleranceFraction = 0f),
+            )
+        }
+    }
+
+    private fun realBaoziPage3RequiredRects(): List<PageRect> {
+        val panels = realBaoziPage3Panels()
+        // Manual bubble box from the fixture: all text inside this balloon must remain in frame.
+        val speech = PageRect(0.79f, 0.19f, 0.95f, 0.36f)
+        val dialoguePanel = panels[1]
+        val dialogueRequired = PageRect(
+            left = minOf(dialoguePanel.left, speech.left),
+            top = minOf(dialoguePanel.top, speech.top),
+            right = max(dialoguePanel.right, speech.right),
+            bottom = max(dialoguePanel.bottom, speech.bottom),
+        )
+        return panels.mapIndexed { index, panel -> if (index == 1) dialogueRequired else panel }
     }
 
     private fun realBaoziPage3Panels(): List<PageRect> = listOf(
