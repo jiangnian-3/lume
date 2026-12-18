@@ -1,8 +1,11 @@
 package com.lume.app.data.source
 
 import com.lume.app.domain.FilterList
+import com.lume.app.domain.SourceManifest
 import io.github.jukomu.picacomic.api.enums.TimeOption
 import io.github.jukomu.picacomic.api.model.PicaContentPage
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -53,6 +56,27 @@ class PicaComicBrowseTest {
             PicaComicBrowseMapping.operationFor(PicaComicBrowseMapping.RANDOM_ALBUMS_ID),
         )
         assertNull(PicaComicBrowseMapping.operationFor("not-a-pica-section"))
+    }
+
+    @Test
+    fun selectedSdkLineIsOrderedFirstInTheJukomuClientConfig() {
+        val manifest = SourceManifest(
+            id = "picacomic-test",
+            name = "PicaComic test",
+            engine = "picacomic",
+            baseUrl = "https://picacomic.com",
+            engineConfig = JsonObject(
+                mapOf(
+                    "lineHosts" to JsonPrimitive("picaapi.go2778.com,picacomic.com,picaapi.acbbb.com"),
+                    "lineHost" to JsonPrimitive("picaapi.acbbb.com"),
+                ),
+            ),
+        )
+
+        assertEquals(
+            listOf("picaapi.acbbb.com", "picaapi.go2778.com", "picacomic.com"),
+            PicaComicLineMapping.apiDomains(manifest),
+        )
     }
 
     @Test

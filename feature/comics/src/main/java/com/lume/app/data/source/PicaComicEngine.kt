@@ -203,6 +203,7 @@ class PicaComicEngine(
         return synchronized(authLock) {
             val pica = client ?: PicaComic.newApiClient(
                 PicaConfiguration.Builder()
+                    .domains(PicaComicLineMapping.apiDomains(manifest))
                     .retryTimes(2)
                     .domainProbeIntervalMs(0)
                     .domainProbeTimeoutMs(2_000)
@@ -338,6 +339,20 @@ class PicaComicEngine(
         const val MAX_CACHED_IMAGES = 512
         val ID = Regex("[A-Za-z0-9_-]{1,80}")
     }
+}
+
+internal object PicaComicLineMapping {
+    fun apiDomains(manifest: SourceManifest): List<String> {
+        val domains = manifest.configString("lineHosts").orEmpty().split(',')
+            .map(String::trim)
+            .map(String::lowercase)
+            .filter { it.matches(HOST) }
+            .distinct()
+        val selected = manifest.configString("lineHost")?.lowercase()?.takeIf { it in domains }
+        return if (selected == null) domains else listOf(selected) + domains.filterNot { it == selected }
+    }
+
+    private val HOST = Regex("[a-z0-9](?:[a-z0-9.-]{1,251}[a-z0-9])?")
 }
 
 internal sealed class PicaBrowseOperation {

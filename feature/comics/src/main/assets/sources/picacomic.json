@@ -8,5 +8,7 @@
   "mediaKind": "comics",
   "language": "zh",
   "nsfw": true,
-  "engineConfig": {}
+  "engineConfig": {
+    "lineHosts": "picaapi.go2778.com,picacomic.com,picaapi.acbbb.com,picaapi.picacomic.com"
+  }
 }

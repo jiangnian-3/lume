@@ -408,10 +408,10 @@ class SourceRegistry(
         val candidates = candidateLineHosts(manifest)
         if (selected !in candidates) return manifest
 
-        // JM's site URL is separate from its SDK-managed API domains, so communicate the selected
-        // API line through the JM engine config. Other sources must have their actual request URL
-        // rewritten; storing a lineHost field alone would silently leave them on the old host.
-        if (manifest.engine == SourceEngines.JMCOMIC) {
+        // JM and Pica clients manage API domains separately from their public site URL. Pass the
+        // selected signed host through engineConfig; other sources need their actual request URL
+        // rewritten rather than a decorative lineHost field.
+        if (manifest.engine == SourceEngines.JMCOMIC || manifest.engine == SourceEngines.PICACOMIC) {
             val config = manifest.engineConfig.toMutableMap()
             config["lineHost"] = kotlinx.serialization.json.JsonPrimitive(selected)
             return manifest.copy(engineConfig = kotlinx.serialization.json.JsonObject(config))
